@@ -75,8 +75,8 @@ int collect(){
     int failures=0;
     while(true){
         const auto& prev=collector.previous;
-        bool quiet=prev&&prev->ac==1&&prev->state=="plugged";
-        DWORD delay=failures?30*second:quiet?600*second:120*second;
+        bool quiet=prev&&prev->ac==1&&(prev->state=="plugged"||prev->eta_source=="stable_target");
+        DWORD delay=failures?30*second:prev&&prev->eta_source=="settling"?20*second:quiet?600*second:120*second;
         if(prev&&!failures){
             i64 elapsed=timestamp()-prev->until;
             if(elapsed>=0)delay=DWORD(std::max<i64>(second,i64(delay)-elapsed));

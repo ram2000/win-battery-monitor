@@ -25,6 +25,17 @@ const fixture=()=>{
    state:charging?'charging':plugged?'plugged':'discharging',eta_min:plugged?null:charging?Math.max(1,Math.round((80-pct)*1.5)):Math.round(pct*222/68),
    eta_source:plugged?null:'rolling',events});
  }
+ window.simulateChanges=()=>{
+  const baseTime=at(720)-4*min;
+  const start=rows.at(-1);
+  while(rows.at(-1).ts>=baseTime)rows.pop();
+  for(let i=0;i<6;i++){
+   const ac=i%2,t=baseTime+i*6500;
+   rows.push({...start,ac,events:ac?'ac_on|charge_start|cpu_limit':'ac_off|charge_stop|cpu_limit',
+    state:ac?'charging':'discharging',pct:80,first_pct:80,ts:t,until:t,eta_source:'settling',eta_min:null,cpu_max:ac?90:65});
+  }
+  rows.push({...start,ac:1,events:'stable_target',state:'charging',charging:1,pct:80,first_pct:80,eta_source:'stable_target',eta_min:null,rate_mw:120});
+ };
  const history={...rows[0],origin:'windows_105',state:'transition',target:null,events:'ac_off',ts:at(-1440),until:at(-1440),eta_min:null};
  const trend=[45,21,16,6,2].map((n,i)=>({...rows[0],ts:at(-n*1440),until:at(-n*1440),full_mwh:49500-i*300}));
  let receive;
@@ -117,6 +128,16 @@ const fixture=()=>{
   await el('operation').selectOption('delete');assert.equal(await el('confirmation').isVisible(),false);
   await click('preview');await el('apply').waitFor({state:'visible'});await click('apply');
   await p.waitForFunction(()=>window.testMessages.some(x=>x.includes('|apply|')));
+  await p.waitForFunction(()=>document.querySelector('#confirmation').hidden);
+  await p.evaluate(()=>{window.simulateChanges();document.querySelector('#home').click()});
+  await el('switchLink').waitFor();
+  assert.match(await val('caption'),/Ladestand stabil/);
+  assert.match(await val('switchLink'),/6 schnelle Netzwechsel/);
+  await click('switchLink');
+  assert.match(await val('switches'),/6 Netzwechsel in 33 s/);
+  assert.match(await val('switches'),/65 % \/ 90 %/);
+  await p.getByText('Im Verlauf ansehen').click();
+  await p.waitForFunction(()=>document.querySelector('#caption').textContent.includes('Leistung wird neu gemessen'));
   assert.deepEqual(errors,[]);
   console.log('PASS UI navigation, chart interaction, estimates, time gaps, sparse data, export and retention across four sizes');
  }finally{await browser.close()}

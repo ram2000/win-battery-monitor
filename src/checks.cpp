@@ -61,7 +61,9 @@ void verifyCollector(const fs::path& root){
     c.record(fake(now+10*minute,80,"plugged"));
     check(db.latest()->has("plateau"),"prolonged stationary charge");
     c.record(fake(now+12*minute,80));
-    check(db.latest()->has("ac_off")&&db.latest()->eta_min==240,"discharge uses available capacity");
+    check(db.latest()->has("ac_off")&&db.latest()->eta_source=="settling","delay estimate after source transition");
+    auto after=fake(now+12*minute+20000,80);c.estimate(after);
+    check(after.eta_min==240,"discharge uses available capacity");
     auto cpu=fake(now+14*minute,78);cpu.cpu_max=35;
     c.record(cpu);
     check(db.latest()->has("cpu_limit")&&db.latest()->has("profile"),"CPU transition");
@@ -132,6 +134,31 @@ void verifyMaintenance(const fs::path& root){
     check(db.scalar("PRAGMA auto_vacuum")==2,"incremental reclamation enabled");
     expectError([&]{db.exportPreview(start,start);},"reject empty range");
 }
+void verifyTransitions(const fs::path& root){
+    Scratch d(root);Store db(d.path/L"sample.sqlite",true);db.set("cap",80);
+    Collector c(db,true);
+    i64 now=timestamp()-hour;
+    auto first=fake(now,80,"charging");
+    first.rate_mw=90;
+    c.record(first,"start",true);
+    check(db.latest()->eta_source=="near_target"&&db.latest()->eta_min<0,"no countdown at rounded target");
+    auto stable=fake(now+2*minute,80,"charging");stable.rate_mw=95;
+    c.record(stable);
+    check(db.latest()->has("stable_target")&&db.latest()->charging==1&&!db.latest()->has("charge_stop"),
+          "near-idle holding preserves firmware charging bit");
+    for(int i=1;i<=4;i++){
+        auto r=fake(now+(3*minute)+i*3000,80,i%2?"discharging":"charging");
+        r.rate_mw=40;c.record(r);
+        check(db.latest()->eta_min==-1&&db.latest()->eta_source=="settling","transient rate excluded");
+    }
+    check(db.latest()->has("frequent_switches"),"four switches in two minutes");
+    auto transition=fake(now+4*minute,79);transition.rate_mw=40;c.record(transition);
+    auto settled=fake(now+4*minute+20000,79);
+    c.record(settled,"",true);
+    check(db.latest()->eta_min==237&&db.latest()->eta_source=="instant","ignore transient in smooth estimate");
+    auto next=fake(now+6*minute,78);c.record(next);
+    check(db.latest()->eta_source=="rolling","new stable samples average together");
+}
 void verifyEnergy(){
     const wstring csv=L"AppId,UserId,Timestamp,OnBattery,TotalEnergy\r\n"
        L"\"X:\\Folder, private\\first.exe\",U,2026-01-02T10:00:00Z,true,30\r\n"
@@ -150,7 +177,7 @@ void verifyEnergy(){
 }
 int runChecks(const fs::path& root){
     assertions=0;
-    verifyCollector(root);verifyMaintenance(root);verifyEnergy();
+    verifyCollector(root);verifyMaintenance(root);verifyTransitions(root);verifyEnergy();
     console("PASS "+to_string(assertions)+" native assertions. Synthetic data only.");
     return 0;
 }

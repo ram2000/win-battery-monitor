@@ -38,7 +38,7 @@ using std::vector;
 using i64 = std::int64_t;
 inline constexpr wchar_t serviceName[] = L"WinBatteryMonitor";
 inline constexpr wchar_t displayName[] = L"Win Battery Monitor";
-inline constexpr char version[] = "1.0.0";
+inline constexpr char version[] = "1.0.1";
 inline constexpr i64 minute=60000, hour=60*minute, day=24*hour;
 inline i64 timestamp() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -142,6 +142,7 @@ struct Collector {
     i64 capSetting=0;
     int historical=0;
     i64 revision=0,plateauSince=0,lastEvidence=0;
+    i64 settleUntil=0,lowSince=0,lowEnergy=0;
     void evidence();
     std::optional<Row> previous;
     explicit Collector(Store&,bool);

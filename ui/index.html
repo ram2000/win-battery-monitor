@@ -69,6 +69,7 @@
     </section>
     <div class="body">
      <div class="section-title"><h2>Ereignisse</h2><button id="span" class="link" hidden>Ganzen Tag zeigen</button><select id="scope" aria-label="Ereignisse anzeigen"><option value="day">Gewählter Tag</option><option value="recent">Zuletzt erfasst</option></select></div>
+     <button class="link" id="switchLink" hidden></button>
      <div id="timeline" class="list"></div>
      <p class="note" id="timelineNote"></p>
     </div>
@@ -104,6 +105,11 @@
     <h1>Verbrauch</h1>
     <p id="diagIntro" class="intro"></p>
     <dl class="grid" id="diagGrid"></dl>
+    <section class="chapter" id="switchDetail" hidden>
+     <h2>Häufige Netzwechsel</h2>
+     <div id="switches"></div>
+     <p class="note">Windows hat in zwei Minuten mindestens vier Wechsel zwischen Netz und Akku gemeldet. Die Ursache ist daraus nicht ablesbar. Prüfe bei unbeabsichtigten Wiederholungen, ob die Wechsel auch unterhalb des Ladeziels auftreten.</p>
+    </section>
     <section class="chapter" id="chargeDetail" hidden>
      <h2>Ladephasen</h2>
      <div id="chargeSessions"></div>

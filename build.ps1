@@ -27,7 +27,7 @@ if ($Tests -or $Package) {
     if ($check.ExitCode) {throw 'Native checks failed.'}
 }
 if ($Package) {
-    $dir = 'dist\Win-Battery-Monitor-1.0.0-x64'
+    $dir = 'dist\Win-Battery-Monitor-1.0.1-x64'
     $null = New-Item -ItemType Directory -Path $dir -Force
     Copy-Item -Path build\WinBatteryMonitor.exe,setup\Install.ps1,setup\Uninstall.ps1,setup\Install.cmd,setup\Uninstall.cmd,README.md -Destination $dir
     Copy-Item .deps\webview2\LICENSE.txt "$dir\WebView2-LICENSE.txt"

@@ -10,7 +10,7 @@ Collector::Collector(Store& s,bool ac):store(s),acer(ac){
     evidence();
 }
 void Collector::evidence(){
-    historical=0;lastEvidence=0;plateauSince=0;
+    historical=0;lastEvidence=0;plateauSince=0;settleUntil=0;lowSince=0;
     if(!acer)return;
     const auto since=timestamp()-60*day;
     // One occasion can contain both a stationary plateau and an unplug event.
@@ -58,7 +58,29 @@ void Collector::target(Row& r,const std::optional<Row>& prior){
         r.mark(!prior||interrupted(r)||prior->state=="plugged"?"target_observed":"target_reached");
 }
 void Collector::estimate(Row& r){
+    if(interrupted(r)){settleUntil=0;lowSince=0;}
+    const bool switched=r.has("ac_on")||r.has("ac_off")||r.has("charge_start")||r.has("discharge_start");
+    if(switched){settleUntil=r.ts+15000;lowSince=0;}
+    // Some controllers continue to set the charging bit at a stable cap.
+    // Preserve the raw direction and only label two or more near-idle observations.
+    const bool atLimit=r.state=="charging"&&r.ac==1&&r.target>0&&r.pct>=r.target&&
+        r.pct<=r.target+1&&r.remaining_mwh>0&&r.full_mwh>0;
+    const bool slow=atLimit&&r.rate_mw>=0&&r.rate_mw<=300;
+    if(!slow||(previous&&previous->target!=r.target))lowSince=0;
+    if(slow&&(!lowSince||std::abs(r.remaining_mwh-lowEnergy)>std::max<i64>(20,r.full_mwh/1000))){
+        lowSince=r.ts;lowEnergy=r.remaining_mwh;
+    }
     if(r.state!="charging"&&r.state!="discharging")return;
+    if(r.ts<settleUntil){
+        r.eta_min=-1;r.eta_source="settling";return;
+    }
+    if(atLimit){
+        r.eta_min=-1;
+        r.eta_source=(slow&&r.ts-lowSince>=2*minute)?"stable_target":"near_target";
+        if(r.eta_source=="stable_target"&&(!previous||previous->eta_source!="stable_target"))
+            r.mark("stable_target");
+        return;
+    }
     if(r.remaining_mwh<0||r.rate_mw<=0||r.rate_mw>500000)return;
     i64 delta=r.remaining_mwh;
     if(r.state=="charging"){
@@ -72,7 +94,9 @@ void Collector::estimate(Row& r){
                                " AND until<"+to_string(r.ts)+" ORDER BY ts DESC,id DESC LIMIT 8");
         for(const auto& prev:recent){
             if(prev.origin!="monitor"||prev.state!=r.state||prev.ac!=r.ac||!prev.sameProfile(r)||
-               prev.rate_mw<=0||prev.rate_mw>500000||prev.resolution>0||prev.has("suspend")||prev.has("stop"))break;
+               prev.rate_mw<=0||prev.rate_mw>500000||prev.resolution>0||prev.has("suspend")||prev.has("stop")||
+               prev.eta_source=="settling"||prev.eta_source=="near_target"||prev.eta_source=="stable_target"||
+               prev.has("ac_on")||prev.has("ac_off")||prev.has("charge_start")||prev.has("discharge_start"))break;
             sum+=prev.rate_mw;++n;
             if(interrupted(prev))break;
         }
@@ -109,6 +133,16 @@ bool Collector::record(Row r,string cause,bool force){
             r.mark("cpu_limit");
         if(p->full_mwh!=r.full_mwh||p->design_mwh!=r.design_mwh||p->cycles!=r.cycles)r.mark("capacity");
         if(p->pct<=82&&r.pct>82&&acer)r.mark("above_80");
+    }
+    if(r.has("ac_on")||r.has("ac_off")){
+        auto prior=store.list("WHERE origin='monitor' AND events<>'' AND ts>="+
+            to_string(std::max<i64>(0,r.ts-2*minute))+" AND ts<="+to_string(r.ts)+" ORDER BY ts DESC,id DESC LIMIT 50");
+        int count=1;
+        for(auto& row:prior){
+            if(interrupted(row)||row.has("suspend")||row.has("stop")||row.has("frequent_switches"))break;
+            if(row.has("ac_on")||row.has("ac_off"))++count;
+            if(count>=4){r.mark("frequent_switches");break;}
+        }
     }
     target(r,p);
     if(!force&&p&&r.events.empty()&&r.ts-p->until<60*1000&&p->pct==r.pct&&r.state==p->state)return false;

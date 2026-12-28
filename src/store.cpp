@@ -223,7 +223,7 @@ Report Store::maintain(Maintenance m,bool apply,i64 knownId){
                 flush();return;
             }
             if(!group.empty()&&(agg.ts/span!=r.ts/span||agg.until>r.ts||r.ts-agg.until>16*minute||
-                agg.state!=r.state||agg.ac!=r.ac||!agg.sameProfile(r)||agg.target!=r.target||
+                agg.state!=r.state||agg.ac!=r.ac||(agg.eta_source=="stable_target")!=(r.eta_source=="stable_target")||!agg.sameProfile(r)||agg.target!=r.target||
                 agg.target_source!=r.target_source||agg.full_mwh!=r.full_mwh||agg.design_mwh!=r.design_mwh||
                 agg.cycles!=r.cycles))flush();
             if(group.empty())agg=r;
@@ -303,7 +303,7 @@ void Store::exportData(i64 from,i64 to,const fs::path& file,const string& extra)
         };
         buf="{\"type\":\"metadata\",\"schema\":\"win-battery-monitor/1\",\"timezone\":\"UTC\",\"from_inclusive\":"+
             quote(iso(from))+",\"to_exclusive\":"+quote(iso(to))+",\"created\":"+quote(iso(timestamp()))+
-            R"(,"units":{"ts":"unix_ms","until":"unix_ms","pct":"%","target":"%","resolution":"min","cpu_min":"%","cpu_max":"%","rate_mw":"mW absolute magnitude, direction from state","_mwh":"mWh","_mv":"mV","_min":"min","_s":"s","_mhz":"MHz","health_pct":"full_mwh / design_mwh x 100"},"missing":"null = not reported or not applicable","events":"pipe separated transitions and observations. gap or start ends continuity. windows_105 only indicates a source transition, never a charge start.","summary":"Intervals that intersect the requested range are included whole. First, last, min, max and count preserved. Other measurements reflect the last sample. resolution 0 means raw.","target":"user = declared, inferred = recurring plateaus or AC disconnects, conflict = exceeded earlier target. Unknown limits are null.","privacy":"No device IDs, paths, custom plan names or accounts. Optional app usage requires opt-in.","apps_included":)"+
+            R"(,"units":{"ts":"unix_ms","until":"unix_ms","pct":"%","target":"%","resolution":"min","cpu_min":"%","cpu_max":"%","rate_mw":"mW absolute magnitude, direction from state","_mwh":"mWh","_mv":"mV","_min":"min","_s":"s","_mhz":"MHz","health_pct":"full_mwh / design_mwh x 100"},"missing":"null = not reported or not applicable","events":"pipe separated transitions and observations. gap or start ends continuity. windows_105 only indicates a source transition, never a charge start.","eta_note":"settling = source transition, near_target = rounded target reached, stable_target = very low measured charging power and stable energy near cap. Raw charging flag retained.","summary":"Intervals that intersect the requested range are included whole. First, last, min, max and count preserved. Other measurements reflect the last sample. resolution 0 means raw.","target":"user = declared, inferred = recurring plateaus or AC disconnects, conflict = exceeded earlier target. Unknown limits are null.","privacy":"No device IDs, paths, custom plan names or accounts. Optional app usage requires opt-in.","apps_included":)"+
             (extra.empty()?"false":"true")+"}\n";
         rows("WHERE "+where+" ORDER BY ts,id",[&](const Row& r){
             string data=r.json(true);

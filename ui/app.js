@@ -27,6 +27,8 @@ const watt=v=>v==null?'–':fmt(v/1000,2)+' W';
 const bytes=v=>v>=1048576?fmt(v/1048576,2)+' MB':fmt(v/1024)+' KB';
 const pad=n=>String(n).padStart(2,'0');
 const hm=t=>{const d=new Date(t);return pad(d.getHours())+':'+pad(d.getMinutes())};
+const clockTime=t=>hm(t)+':'+pad(new Date(t).getSeconds());
+const shortTime=(a,b)=>b-a<minute?Math.max(1,Math.round((b-a)/1000))+' s':elapsed(a,b);
 const dateKey=t=>{const d=new Date(t);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
 const localInput=t=>dateKey(t)+'T'+hm(t);
 const dayName=(t,year=false)=>new Date(t).toLocaleDateString('de-DE',{day:'numeric',month:'short',year:year?'numeric':undefined});
@@ -36,7 +38,9 @@ const duration=m=>m==null?'–':m<1?'< 1 min':m>=60?Math.floor(m/60)+' h'+(m%60?
 const timeout=s=>s==null?'–':s===0?'Nie':s<60?s+' s':duration(s/60);
 const elapsed=(from,to)=>duration(Math.floor((to-from)/60000));
 const minute=60000,hour=60*minute,day=24*hour,missing='Nicht gemeldet';
-const stateName=r=>r?({charging:'Wird geladen',discharging:'Akkubetrieb',plugged:'Netzbetrieb',idle:'Ruhezustand des Akkus',
+const stable=r=>r?.eta_source==='stable_target';
+const observedState=r=>stable(r)?'held':r?.state;
+const stateName=r=>stable(r)?'Am Ladeziel':r?({charging:'Wird geladen',discharging:'Akkubetrieb',plugged:'Netzbetrieb',idle:'Ruhezustand des Akkus',
  transition:r.ac?'Netzteil verbunden':'Netzteil getrennt',unknown:'Kein Akkusignal'}[r.state]||'Unbekannt'):'Keine Messung';
 const has=(r,k)=>!!r?.events?.split('|').includes(k);
 const capText=r=>({user:'bestätigt',inferred:'vermutet',conflict:'Ziel überschritten',unknown:'unbekannt'}[r?.target_source]||'unbekannt');
@@ -45,7 +49,7 @@ const goalHeld=r=>r?.target!=null&&r.ac===1&&r.state==='plugged'&&r.pct!=null&&r
 const effective=r=>['Energie sparen','Höhere Effizienz','Ausbalanciert','Hohe Leistung','Beste Leistung','Spielmodus','Mixed Reality'][r.effective_mode]||missing;
 const boost=m=>['Aus','Aktiv','Aggressiv','Effizient','Effizient aggressiv','Aggressiv bis garantiert','Effizient bis garantiert'][m]??(m==null?'–':'Stufe '+m);
 const plan=r=>r?.plan||({balanced:'Ausbalanciert',power_saver:'Energiesparen',high_performance:'Höchstleistung'}[r?.plan_id]??missing);
-const etaText=r=>({rolling:'Geglättete Leistung der letzten zehn Minuten',instant:'Momentanleistung',windows:'Windows-Prognose'}[r?.eta_source]||'–');
+const etaText=r=>({stable_target:'Ladestand stabil',near_target:'Ladeziel im Rundungsbereich',settling:'Nach Netzwechsel ausgesetzt',rolling:'Geglättete Leistung der letzten zehn Minuten',instant:'Momentanleistung',windows:'Windows-Prognose'}[r?.eta_source]||'–');
 const speed=r=>r?.state==='charging'?'Ladeleistung':r?.state==='discharging'?'Entladeleistung':'Akkuleistung';
 const delta=(a,b)=>a==null||b==null?'':(b>a?'+':'')+fmt(b-a)+' Prozentpunkte';
 const isBreak=(a,b)=>!a||!b||a.origin!=='monitor'||b.origin!=='monitor'||has(b,'gap')||has(b,'resume')||
@@ -109,7 +113,7 @@ async function load(when=null){
  const wanted=when??(follow?null:selected);
  selection=wanted==null?viewRows.at(-1):viewRows.find(r=>r.until===wanted)??viewRows.at(-1);
  selected=selection?.until??null;gap=null;
- draw();renderSelection();timeline();
+ draw();renderSelection();timeline();renderSwitches();
  if(tab==='akku')health();
  if(tab==='diagnose')diagnose();
  if(tab==='daten')storage();
@@ -165,6 +169,12 @@ function renderSelection(){
   caption=pct(gap.a.pct)+' vor der Pause, '+pct(gap.b.first_pct)+' danach';
  }else if(!r){
   headline('–','');caption='Für diesen Tag liegen keine Messwerte vor.';
+ }else if(stable(r)){
+  headline(r.pct,'%');caption='Ladestand stabil · Netzteil angeschlossen';
+ }else if(r.eta_source==='settling'){
+  headline(r.pct??'–',r.pct==null?'':'%');caption='Netzwechsel · Leistung wird neu gemessen';
+ }else if(r.state==='charging'&&r.target!=null&&r.pct>=r.target){
+  headline(r.pct,'%');caption='Am Ladeziel · Treiber meldet noch Laden';
  }else if(r.state==='discharging'&&r.eta_min!=null){
   showTime(r.eta_min);caption='Geschätzte Restlaufzeit bei '+pct(r.pct)+' Ladung';
  }else if(r.state==='charging'&&r.eta_min!=null){
@@ -183,10 +193,10 @@ function renderSelection(){
  set('caption',caption);
  $('values').disabled=!r&&!gap;
  const quick=$('quick');
- const hit=[...viewRows].reverse().find(row=>has(row,'target_reached'));
+ const hit=[...viewRows].reverse().find(row=>has(row,'target_reached')||has(row,'stable_target'));
  const recentChange=[...viewRows].reverse().find(row=>has(row,'charge_start')||has(row,'charge_stop')||has(row,'cpu_limit')||has(row,'ac_off')||has(row,'ac_on'));
  let quickLabel,quickIcon;
- if(hit){quickLabel=hm(hit.until)+' · Ladeziel erreicht';quickIcon='shield'}
+ if(hit){quickLabel=hm(hit.until)+(has(hit,'stable_target')?' · Ladestand stabil':' · Ladeziel erreicht');quickIcon='shield'}
  else if(state.latest?.target_source==='conflict'&&follow){quickLabel='Ladeziel prüfen';quickIcon='shield'}
  else if(r?.target!=null&&r?.state==='charging'){quickLabel=(state.acer?'Acer · ':'')+'Ladeziel '+pct(r.target)+(r.target_source==='inferred'?' vermutet':'');quickIcon='shield'}
  else if(recentChange){quickLabel=hm(recentChange.until)+' · '+eventTitle(recentChange);quickIcon=eventIcon(recentChange)}
@@ -219,12 +229,15 @@ function details(){
  const hints=[];
  if(r.resolution)hints.push('Von '+hm(r.ts)+' bis '+hm(r.until)+' verdichtet. Angezeigt sind die letzten Werte dieses Zeitraums.');
  if(has(r,'gap')||has(r,'start'))hints.push('Beginn der beobachteten Phase. Der genaue vorherige Übergang ist unbekannt.');
+ if(stable(r))hints.push('Windows meldet weiterhin Laden. Der Akku hat sich über mindestens zwei Minuten nahe dem Ziel kaum verändert. Die gemeldete Leistung lag an den Messpunkten bei höchstens 0,3 W.');
+ if(r.eta_source==='settling')hints.push('Direkt nach einem Wechsel der Stromquelle kann die Leistung noch zum vorigen Zustand gehören.');
  if(goalHeld(r))hints.push('Das Netzteil bleibt verbunden, der Akku lädt am Ziel nicht weiter.');
  if(r.target_source==='conflict')hints.push('Der Ladestand liegt oberhalb der eingetragenen Grenze.');
  hints.push('Das CPU-Limit ist die konfigurierte Obergrenze im gewählten Energieprofil.');
  set('detailCaption',hints.join(' '));
  grid('detailGrid',[
   ['Ladestand',pct(r.pct)],[speed(r),watt(r.rate_mw)],
+  ['Netzteil',r.ac==null?'–':r.ac?'Verbunden':'Getrennt'],['Treiber meldet Laden',r.charging==null?'–':r.charging?'Ja':'Nein'],
   ['CPU-Limit',pct(r.cpu_max)],['Energieprofil',plan(r)],['CPU-Limit am Akku',pct(r.cpu_max_dc)],['CPU-Limit am Netz',pct(r.cpu_max_ac)],
   ['CPU-Minimum',pct(r.cpu_min)],['CPU-Limit Klasse 1',pct(r.cpu_max_1)],['Boost',boost(r.boost)],['Energiepräferenz (EPP)',r.epp??missing],
   ['CPU-Frequenzgrenze',r.freq_mhz===0?'Offen':r.freq_mhz==null?'–':fmt(r.freq_mhz)+' MHz'],['Effektiver Modus',effective(r)],
@@ -315,8 +328,8 @@ function draw(){
   if(r.origin==='windows_105'){
    points+=mark(px,py,4.4,r.ac?'#ffbd8b':'#deeaff','stroke="#212a45" stroke-width="1.4"');
   }else{
-   const active=r.state==='charging';
-   const section=previous&&!cut?previous.state==='charging':active;
+   const active=observedState(r)==='charging';
+   const section=previous&&!cut?observedState(previous)==='charging':active;
    if(line.length&&section!==charging){flush();line.push([x(previous.until),y(previous.pct)])}
    charging=section;
    if(r.resolution){
@@ -325,7 +338,7 @@ function draw(){
     points+=path('M'+xm+' '+y(r.low_pct)+'V'+y(r.high_pct),'none','#bbd8fea8',1.8);
    }
    line.push([px,py]);
-   if(has(r,'target_reached')||has(r,'charge_start')||has(r,'cpu_limit'))points+=mark(px,py,3.3,has(r,'cpu_limit')?'#b7d8ff':'#ffce98');
+   if(has(r,'target_reached')||has(r,'stable_target')||has(r,'charge_start')||has(r,'cpu_limit'))points+=mark(px,py,3.3,has(r,'cpu_limit')?'#b7d8ff':'#ffce98');
   }
   previous=r;
  }
@@ -374,6 +387,7 @@ input.addEventListener('keydown',e=>{
 function eventTitle(r){
  if(r.origin==='windows_105')return stateName(r);
  if(has(r,'target_reached'))return 'Ladeziel erreicht';
+ if(has(r,'stable_target'))return 'Ladestand am Ziel stabil';
  if(has(r,'target_observed'))return 'Am Ladeziel beobachtet';
  if(has(r,'resume'))return 'Aus dem Standby zurück';
  if(has(r,'suspend'))return 'Standby';
@@ -394,7 +408,7 @@ function eventTitle(r){
  return stateName(r);
 }
 function eventIcon(r){
- if(has(r,'target_reached')||has(r,'target_observed')||has(r,'plateau'))return 'shield';
+ if(has(r,'target_reached')||has(r,'stable_target')||has(r,'target_observed')||has(r,'plateau'))return 'shield';
  if(has(r,'suspend')||has(r,'resume')||has(r,'gap')&&!has(r,'start'))return 'moon';
  if(has(r,'charge_start')||r.state==='charging')return 'bolt';
  if(has(r,'ac_on')||has(r,'ac_off'))return 'plug';
@@ -405,6 +419,7 @@ function eventNote(r,source){
  if(r.origin==='windows_105')return 'Windows · '+wh(r.remaining_mwh)+' gespeichert';
  const info=[],i=source.indexOf(r);
  let prev=source[i-1];
+ if(has(r,'stable_target'))info.push('Treiber meldet Laden',watt(r.rate_mw));
  if(has(r,'start')||has(r,'resume')||has(r,'gap'))info.push(stateName(r));
  if(has(r,'gap')&&prev&&prev.origin==='monitor'&&source===state.data&&r.ts-prev.until>minute)
   info.push(elapsed(prev.until,r.ts)+' Pause',delta(prev.pct,r.pct));
@@ -443,7 +458,7 @@ function timeline(){
  if(!entries.length)list.append(make('p',state.data.length?'An diesem Tag gab es keine Zustandswechsel.':'Keine Ereignisse an diesem Tag.','none'));
  for(const r of entries.slice(0,until)){
   const button=make('button',null,'entry '+(has(r,'target_reached')?'goal':r.state));
-  const when=make('time',hm(r.until));if(recent)when.append(make('small',dayName(r.until)));
+  const when=make('time',has(r,'ac_on')||has(r,'ac_off')?clockTime(r.until):hm(r.until));if(recent)when.append(make('small',dayName(r.until)));
   const label=make('span',eventTitle(r));label.append(make('small',eventNote(r,source)));
   button.dataset.time=r.until;button.classList.toggle('chosen',!!selection&&!follow&&selection.until===r.until);
   button.append(when,icon(eventIcon(r)),label,make('b',pct(r.pct)),icon('right','go'));
@@ -511,6 +526,43 @@ function health(){
  }
 }
 
+
+function switchBursts(rows){
+ const bursts=[];
+ let run=[];
+ function finish(){
+  let match=false;
+  for(let i=3;i<run.length;i++)if(run[i].ts-run[i-3].ts<=2*minute)match=true;
+  if(match)bursts.push(run);run=[];
+ }
+ for(const r of rows){
+  if(has(r,'gap')||has(r,'suspend')||has(r,'start')||has(r,'stop'))finish();
+  if(!has(r,'ac_on')&&!has(r,'ac_off'))continue;
+  const previous=run.at(-1);
+  if(previous&&(r.origin!==previous.origin||r.ts-previous.ts>2*minute))finish();
+  if(!run.length||run.at(-1).ac!==r.ac)run.push(r);
+ }
+ finish();return bursts.reverse();
+}
+function renderSwitches(){
+ const groups=switchBursts(state.data);
+ show('switchLink',groups.length>0);show('switchDetail',groups.length>0);
+ const list=$('switches');list.replaceChildren();
+ if(!groups.length)return;
+ const count=groups.reduce((sum,g)=>sum+g.length,0);
+ set('switchLink',fmt(count)+' schnelle Netzwechsel · Diagnose');
+ for(const group of groups){
+  const first=group[0],last=group.at(-1),line=make('div',null,'phase');
+  const times=make('span');times.append(make('strong',clockTime(first.ts)+' – '+clockTime(last.ts)),make('small',group.length+' Netzwechsel in '+shortTime(first.ts,last.ts)));
+  const limits=group.map(r=>r.cpu_max).filter(v=>v!=null);
+  const a=make('span',pct(first.pct)+' → '+pct(last.pct));
+  a.append(make('small',limits.length?'CPU-Limit '+[...new Set(limits)].sort((a,b)=>a-b).map(pct).join(' / '):'CPU-Limit unbekannt'));
+  const detail=make('button','Im Verlauf ansehen','link');
+  detail.addEventListener('click',()=>{switchPage('verlauf');jump(first).catch(e=>notice(e.message))});
+  line.append(times,a,detail);list.append(line);
+ }
+}
+
 function dayBreakdown(source){
  const groups=new Map(),sessions=[];
  let cycle=null,previous=null;
@@ -518,13 +570,14 @@ function dayBreakdown(source){
   if(r.origin!=='monitor'){previous=null;cycle=null;continue}
   const breaks=isBreak(previous,r);
   if(breaks)cycle=null;
-  if(r.state==='charging'){
+  if(observedState(r)==='charging'){
    if(!cycle){
     cycle={start:r,last:r,exact:has(r,'charge_start'),ended:false};
     sessions.push(cycle);
    }else cycle.last=r;
   }else if(cycle){
    if(has(r,'charge_stop')){cycle.last=r;cycle.ended=true}
+   if(stable(r)){cycle.last=r;cycle.held=true}
    cycle=null;
   }
   if(!breaks&&previous.state==='discharging'&&r.state==='discharging'&&!previous.resolution&&!r.resolution&&
@@ -544,13 +597,14 @@ function dayBreakdown(source){
  for(const c of sessions.reverse()){
   const a=c.start,b=c.last;
   const line=make('div',null,'phase'),timing=make('span');
-  timing.append(make('strong',hm(a.ts)+(a.ts===b.until?'':' – '+hm(b.until))));
+  const h=b.until-a.ts<minute?clockTime:hm;
+  timing.append(make('strong',h(a.ts)+(a.ts===b.until?'':' – '+h(b.until))));
   timing.append(make('small',!c.exact?'Beginn unbekannt':!c.ended?'Ende unbekannt':'Beginn und Ende beobachtet'));
   const detail=make('span',pct(a.first_pct)+' → '+pct(b.pct));
   const diff=b.remaining_mwh!=null&&a.remaining_mwh!=null?b.remaining_mwh-a.remaining_mwh:null;
   if(!a.resolution&&diff>0)detail.append(make('small','+'+wh(diff)));
-  const observation=make('span',c.ended&&goalHeld(b)?'Ziel erreicht':c.ended?'Laden beendet':has(b,'stop')||has(b,'suspend')?'Unterbrochen':'Zuletzt geladen');
-  observation.append(make('small',a.ts===b.until?'Einzelmessung':elapsed(a.ts,b.until)+' beobachtet'));
+  const observation=make('span',c.held?'Ladestand stabil':c.ended&&goalHeld(b)?'Ziel erreicht':c.ended?'Laden beendet':has(b,'stop')||has(b,'suspend')?'Unterbrochen':'Zuletzt geladen');
+  observation.append(make('small',a.ts===b.until?'Einzelmessung':shortTime(a.ts,b.until)+' beobachtet'));
   line.append(timing,detail,observation);list.append(line);
  }
  const comparisons=[...groups.values()].filter(g=>g.ms>=5*minute&&g.energy>0).sort((a,b)=>b.ms-a.ms);
@@ -570,7 +624,7 @@ function diagnose(){
  const r=state.latest??{};
  const active=state.data;
  dayBreakdown(active);
- const spans={charging:0,discharging:0,plugged:0};
+ const spans={charging:0,discharging:0,plugged:0,held:0};
  let energy=0,steps=0,elapsedMs=0,mainsCharge=0;
  const calc=(a,b,kind,v1,v2)=>{
   const dt=b-a;
@@ -582,9 +636,9 @@ function diagnose(){
  };
  let prev=null;
  for(const p of active){
-  if(prev&&!isBreak(prev,p)&&!p.resolution&&(prev.state===p.state||has(p,'charge_stop')||has(p,'ac_on')||has(p,'ac_off')))
-   calc(prev.until,p.ts,prev.state,prev.remaining_mwh,p.remaining_mwh);
-  if(p.resolution)calc(Math.max(p.ts,startDay(date)),Math.min(p.until,startDay(date,1)),p.state,null,null);
+  if(prev&&!isBreak(prev,p)&&!p.resolution&&(observedState(prev)===observedState(p)||has(p,'charge_stop')||has(p,'ac_on')||has(p,'ac_off')))
+   calc(prev.until,p.ts,observedState(prev),prev.remaining_mwh,p.remaining_mwh);
+  if(p.resolution)calc(Math.max(p.ts,startDay(date)),Math.min(p.until,startDay(date,1)),observedState(p),null,null);
   prev=p;
  }
  const current=r.until?stateName(r)+' um '+hm(r.until)+(r.rate_mw==null?'':' · '+watt(r.rate_mw))+
@@ -594,7 +648,7 @@ function diagnose(){
  grid('diagGrid',[
   ['Akkubetrieb',span(spans.discharging)],['Entladene Energie',steps?wh(energy):'–'],
   ['Ø Entladeleistung',elapsedMs>=5*minute&&energy>0?watt(energy*hour/elapsedMs):'–'],
-  ['Ladezeit',span(spans.charging)],['Zugeladen',mainsCharge?wh(mainsCharge):'–'],['Am Netz ohne Ladung',span(spans.plugged)]
+  ['Ladezeit',span(spans.charging)],['Zugeladen',mainsCharge?wh(mainsCharge):'–'],['Am Netz ohne Ladung',span(spans.plugged)],...(spans.held?[['Stabil am Ziel',span(spans.held)]]:[])
  ]);
 }
 async function runUsage(kind){
@@ -710,6 +764,7 @@ on('reload',async()=>{
 });
 on('values',()=>detail($('panorama-data').hidden,true));
 on('scope',timeline,'change');
+on('switchLink',()=>{switchPage('diagnose');$('switchDetail').scrollIntoView({block:'start'})});
 on('span',()=>{seriesOnly=!seriesOnly;selected=null;return load()});
 on('capMode',()=>{$('capMode').dataset.edited='true';show('customWrap',$('capMode').value==='custom')},'change');
 on('saveCap',async()=>{
