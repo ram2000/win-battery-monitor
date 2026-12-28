@@ -30,9 +30,24 @@ In diesem Modus beendet das Schließen des Symbols auch die Aufzeichnung. Bei ei
 ## Im Alltag
 
 - **Verlauf** zeigt eine Zeitachse mit orangefarbenen Ladeabschnitten und hellen übrigen Messungen. Ziehe über die Kurve oder nutze die Pfeiltasten. Unter **Messwerte** stehen Profil, CPU-Minimum und -Maximum, getrennte Netz- und Akkugrenzen, Boost, Frequenzlimit, Energiepräferenz, Bildschirm- und Standby-Zeit. Ein Klick auf eine Ereigniszeile öffnet den beobachteten Zeitpunkt.
-- **Akku** vergleicht die gemeldete volle Kapazität mit der Auslegung und zeigt ihre Entwicklung. Ein Ladeziel von 80 % beeinflusst die verfügbare Energie bei Ladestopp. Die Gesundheit wird aus voller und ursprünglicher Kapazität berechnet. Ein fehlender oder mit null gemeldeter Zyklenzähler erscheint als nicht verfügbar.
+- **Laufzeit** schätzt, wie lange die aktuelle Ladung bei der bisherigen Nutzung in den einzelnen Energieplänen reicht. Der Vergleich lässt sich nach Windows-Leistungsmodus und CPU-Grenze aufschlüsseln.
+- **Akku** vergleicht die gemeldete volle Kapazität mit der Auslegung und zeigt ihre Entwicklung. Ein Ladeziel beeinflusst die verfügbare Energie bei Ladestopp. Die Gesundheit wird aus voller und ursprünglicher Kapazität berechnet. Ein fehlender oder mit null gemeldeter Zyklenzähler erscheint als nicht verfügbar.
 - **Diagnose** zeigt beobachtete Ladephasen und fasst Entladung und Netzzeit zusammen. Bei ausreichend langen Messreihen lässt sich die mittlere Entladeleistung je Profil und CPU-Grenze vergleichen. Auf Wunsch lassen sich Windows-Energieschätzungen abrufen oder 15, 30 bzw. 60 Sekunden CPU-Zeit messen.
-- **Daten** bietet einen lokalen JSONL-Export, die Vorschau zum Verdichten und Löschen sowie die Rückgabe freien SQLite-Speichers an das Laufwerk.
+- **Daten** bietet einen lokalen JSONL-Export, die Vorschau zum Verdichten und Löschen sowie die Rückgabe freien SQLite-Speichers an das Laufwerk. Das Zeitraster kann von 1 bis 1.440 Minuten frei gewählt werden.
+
+## Persönliche Laufzeitprognose
+
+Die Bergansicht zeigt die verbleibende Zeit groß an. Am Netz beantwortet sie die Frage, wie lange die aktuelle Ladung bei einer Trennung voraussichtlich reicht. Grundlage ist die bisherige Entladung im aktiven Energieplan. Fehlen passende Messungen, ist die Schätzung über alle Pläne gekennzeichnet. Die Zeit bis zum Ladeziel bleibt eine getrennte Angabe. Bei Akkubetrieb hat die aktuelle Last Vorrang.
+
+Unter **Laufzeit** stehen die Prognosen der Energiepläne nebeneinander. Die Auswahl wechselt zwischen aktueller Ladung, einem bekannten Ladeziel und voller Kapazität. **Leistungsmodus & CPU** trennt eigene Messungen nach Windows-Leistungsmodus, Energieplan, CPU-Obergrenze und Stromsparstatus. Die Auswahl verändert keine Einstellung.
+
+![Vergleich nach Energieplan mit synthetischen Testdaten](https://raw.githubusercontent.com/ram2000/win-battery-monitor/main/docs/laufzeit.png)
+
+Für die Vergleichswerte teilt der Monitor die Summe der entnommenen Energie durch die gesamte auswertbare Zeit. Er betrachtet je Abschnitt mindestens fünf zusammenhängende Minuten im Akkubetrieb und bis zu 30 Tage Verlauf. Standby, Lücken, Übergänge und verdichtete Daten werden ausgeschlossen. Ändert sich eine Einstellung, beginnt ein neuer Abschnitt. Weniger als drei Abschnitte sind ausdrücklich als erste Schätzung markiert. Ab vier Abschnitten kann zusätzlich eine typische Spanne erscheinen. Sie basiert auf sortierten mittleren Leistungen pro Abschnitt, von deren Rändern jeweils ein abgerundetes Fünftel entfällt.
+
+Beim ersten Einrichten dieser Version wertet der Installer einmalig den Windows-Akkubericht für bis zu 14 Tage aus. Vor der ersten eigenen Messung können so bereits Nutzungsphasen vorliegen. Windows-Protokolle zu Planwechseln erlauben eine rückblickende Zuordnung. Enthält eine Phase einen Wechsel, zählen nur Teilstücke mit eigenen Kapazitätsgrenzen und nachvollziehbarem Plan. Die ursprünglichen CPU-Einstellungen und der effektive Leistungsmodus bleiben unbekannt. Die XML-Datei liegt kurzzeitig im eigenen Anwendungsordner und wird anschließend entfernt. Wenn der Bericht fehlt, lernt der Monitor aus seinen eigenen Messungen.
+
+Ein Rechenbeispiel mit 32,64 Wh und 8,82 W ergibt etwa 3 Stunden und 42 Minuten. Unterschiedliche Aufgaben, Bildschirmhelligkeit, Hintergrundaktivität und die Windows-Abschaltreserve beeinflussen das Ergebnis. Der Vergleich liefert keine Aussage über die kausale Einsparung durch einen Plan.
 
 ## Was die Messungen bedeuten
 

@@ -17,7 +17,7 @@ if (!(Test-Path .deps\webview2\build\native\include\WebView2.h)) {
 }
 & .\tools\icon.ps1
 $read = {param($Path) [IO.File]::ReadAllText((Join-Path $PWD $Path),[Text.Encoding]::UTF8)}
-$html = (& $read 'ui\index.html').Replace('/*STYLE*/',(& $read 'ui\style.css')).Replace('/*ART*/',(& $read 'ui\landscape.js')).Replace('/*APP*/',(& $read 'ui\app.js'))
+$html = (& $read 'ui\index.html').Replace('/*STYLE*/',(& $read 'ui\style.css')).Replace('/*ART*/',(& $read 'ui\landscape.js')).Replace('/*RUNTIME*/',(& $read 'ui\runtime.js')).Replace('/*APP*/',(& $read 'ui\app.js'))
 [IO.File]::WriteAllText((Join-Path $PWD 'build\ui.html'),$html,[Text.UTF8Encoding]::new($false))
 & .\tools\compile.cmd
 if ($LASTEXITCODE) {throw "Compilation failed ($LASTEXITCODE)"}
@@ -27,7 +27,7 @@ if ($Tests -or $Package) {
     if ($check.ExitCode) {throw 'Native checks failed.'}
 }
 if ($Package) {
-    $dir = 'dist\Win-Battery-Monitor-1.0.1-x64'
+    $dir = 'dist\Win-Battery-Monitor-1.1.0-x64'
     $null = New-Item -ItemType Directory -Path $dir -Force
     Copy-Item -Path build\WinBatteryMonitor.exe,setup\Install.ps1,setup\Uninstall.ps1,setup\Install.cmd,setup\Uninstall.cmd,README.md -Destination $dir
     Copy-Item .deps\webview2\LICENSE.txt "$dir\WebView2-LICENSE.txt"

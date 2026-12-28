@@ -54,6 +54,9 @@ static int run(const vector<wstring>& args){
                 ",\"reading\":"+probe.json()+"}");
         return 0;
     }
+    if(mode==L"--forecast"||mode==L"--session-forecast"){
+        Store db(dataDir()/L"history.sqlite");console(db.forecasts());return 0;
+    }
     if(mode==L"--status"||mode==L"--session-status"){
         Store s(dataDir()/L"history.sqlite");
         auto last=s.latest();

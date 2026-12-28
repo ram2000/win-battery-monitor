@@ -115,6 +115,7 @@ async function load(when=null){
  selected=selection?.until??null;gap=null;
  draw();renderSelection();timeline();renderSwitches();
  if(tab==='akku')health();
+ if(tab==='laufzeit')renderRuntime();
  if(tab==='diagnose')diagnose();
  if(tab==='daten')storage();
  if(!signalled){
@@ -137,6 +138,7 @@ function switchPage(name){
  window.scrollTo(0,0);
  if(!state)return;
  if(tab==='akku')health();
+ if(tab==='laufzeit')renderRuntime();
  if(tab==='diagnose')diagnose();
  if(tab==='daten'){storage();checkExport()}
  if(tab==='verlauf'){draw();renderSelection()}
@@ -190,6 +192,9 @@ function renderSelection(){
   else if(r.state==='discharging')caption='Noch keine verlässliche Restlaufzeit';
   else caption='Windows meldet keine aktive Ladung.';
  }
+ const live=follow&&!gap&&r&&r.origin==='monitor'&&r.until===state.latest?.until;
+ show('compare',!!live);
+ if(live)caption=forecastCaption(r,caption);
  set('caption',caption);
  $('values').disabled=!r&&!gap;
  const quick=$('quick');
@@ -723,13 +728,17 @@ function invalidate(){
  preview=null;show('confirmation',false);
  const erase=$('operation').value==='delete';
  show('resWrap',!erase);
+ show('resMinutesWrap',!erase&&$('resolution').value==='custom');
  set('retentionHelp',erase?'Löscht auch Ereignisse, Profilwechsel und Kapazitätswerte bis zur Grenze. Neuere Messungen bleiben erhalten.':
- 'Behält Anfang, Ende, Minimum, Maximum und Messanzahl. Ladeereignisse, Profilwechsel, CPU-Limits und Kapazitätsänderungen bleiben erhalten. Einzelwerte lassen sich später nicht wiederherstellen.');
+ 'Behält Anfang, Ende, Minimum, Maximum und Messanzahl. Ladeereignisse, Profilwechsel, CPU-Limits und Kapazitätsänderungen bleiben erhalten. Verdichtete Messwerte entfallen aus dem Laufzeitvergleich. Einzelwerte lassen sich später nicht wiederherstellen.');
 }
 function options(){
  const cutoff=toMillis('cutoff')+minute-1;
  if(cutoff>Date.now())throw new Error('Bitte eine vollständig vergangene Minute wählen.');
- return [cutoff,$('operation').value==='delete'?0:Number($('resolution').value)];
+ if($('operation').value==='delete')return [cutoff,0];
+ const step=$('resolution').value==='custom'?$('resMinutes').valueAsNumber:Number($('resolution').value);
+ if(!Number.isInteger(step)||step<1||step>1440)throw new Error('Bitte eine ganze Zahl zwischen 1 und 1.440 Minuten wählen.');
+ return [cutoff,step];
 }
 async function updatePreview(){
  invalidate();
@@ -741,7 +750,7 @@ async function updatePreview(){
   const action=args[1]?'verdichten':'löschen';
   let text=info.affected?dateTime(info.earliest)+' bis '+dateTime(info.latest)+'. ':'';
   if(!args[1])text+=fmt(info.affected)+' Einträge und darin '+fmt(info.events)+' Ereigniseinträge unwiderruflich löschen.';
-  else if(info.affected)text+=fmt(info.affected)+' Einträge zu '+fmt(info.written)+' Abschnitten verdichten. '+fmt(info.events)+' Ereigniseinträge bleiben erhalten.';
+  else if(info.affected)text+=fmt(info.affected)+' Einträge zu '+fmt(info.written)+' Abschnitten verdichten. Zeitraster '+duration(args[1])+'. '+fmt(info.events)+' Ereigniseinträge bleiben erhalten.';
   else text+='Keine passenden Einzelmessungen zum Verdichten.';
   if(info.overlaps)text+=' '+fmt(info.overlaps)+' bestehende Zusammenfassungen überlappen die Grenze und bleiben unverändert.';
   set('previewText',text);set('apply','Endgültig '+action);
@@ -795,6 +804,7 @@ on('export',async()=>{
  }finally{$('export').disabled=false}
 });
 for(const id of ['cutoff','operation','resolution'])on(id,invalidate,'change');
+on('resMinutes',invalidate,'input');
 on('preview',updatePreview);
 on('apply',async()=>{
  if(!preview||preview.args.join()!==options().join())return invalidate();
@@ -831,10 +841,11 @@ function failure(e){
  if(!signalled)native?.postMessage('ready|error|0');
 }
 function periodic(){
- if(document.hidden||!state||busy||dateChange||(!follow&&tab==='verlauf')||!['verlauf','akku','diagnose'].includes(tab))return;
+ if(document.hidden||!state||busy||dateChange||(!follow&&tab==='verlauf')||!['verlauf','laufzeit','akku','diagnose'].includes(tab))return;
  if(tab==='verlauf'&&gap)return;
  load().catch(failure);
 }
 document.addEventListener('visibilitychange',periodic);
 setInterval(periodic,60000);
+bindRuntime();
 invalidate();load().catch(failure);

@@ -13,7 +13,13 @@ void update(bool add){
         if(status.BatteryLifePercent<=100)tip+=L"\n"+std::to_wstring(status.BatteryLifePercent)+L" %";
         if(status.BatteryFlag!=255&&(status.BatteryFlag&8))tip+=L" · Wird geladen";
         else if(status.ACLineStatus==1)tip+=L" · Netzbetrieb";
-        else if(status.ACLineStatus==0)tip+=L" · Akkubetrieb";
+        else if(status.ACLineStatus==0){
+            tip+=L" · Akkubetrieb";
+            if(status.BatteryLifeTime>0 && status.BatteryLifeTime<7*86400){
+                DWORD mins=(status.BatteryLifeTime+30)/60;
+                tip+=L"\nWindows-Prognose ca. "+std::to_wstring(mins/60)+L" h "+std::to_wstring(mins%60)+L" min";
+            }
+        }
     }
     if(sessionOnly)tip+=L"\nAufzeichnung ab Anmeldung";
     wcscpy_s(icon.szTip,tip.c_str());

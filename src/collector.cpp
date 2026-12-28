@@ -155,6 +155,8 @@ int initData(i64 cap,bool history){
     fs::create_directories(dataDir());
     Store store(dataDir()/L"history.sqlite",true);
     if(!store.get("imported"))store.importOnce(history?windowsHistory(timestamp()-60*day):vector<Row>{});
+    // Only the interactive, unprivileged initialization path runs this once.
+    if(history)store.importUsage();
     if(cap>=0)store.set("cap",cap);
     return 0;
 }

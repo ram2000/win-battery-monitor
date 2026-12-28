@@ -101,17 +101,21 @@ function Install-SystemComponent {
         $Token -notmatch '^[0-9a-f]{32}$' -or $Digest -notmatch '^[0-9A-F]{64}$') {throw 'Installationsparameter ungueltig.'}
     $ready = [Threading.EventWaitHandle]::OpenExisting("Local\WBM.Ready.$Token")
     $init = [Threading.EventWaitHandle]::OpenExisting("Local\WBM.Init.$Token")
+    $closed = [Threading.EventWaitHandle]::OpenExisting("Local\WBM.Closed.$Token")
+    if (!$closed.WaitOne(30000)) {throw 'Fenster konnten nicht rechtzeitig geschlossen werden.'}
     $svc = Get-Service -Name $name -ErrorAction SilentlyContinue
     if ($svc) {
         $cfg = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$name"
         if ($cfg.ImagePath -ne $serviceCommand -or $cfg.ObjectName -ne 'NT AUTHORITY\LocalService') {
             throw 'Ein anderer Dienst verwendet diesen Namen.'
         }
-        Stop-Service -Name $name -ErrorAction Stop
-        $svc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(20))
     }
     Set-DataDirectory $root 'ReadAndExecute'
     Set-DataDirectory $data 'Modify'
+    if ($svc) {
+        Stop-Service -Name $name -ErrorAction Stop
+        $svc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(20))
+    }
     Copy-BatteryFiles $program $Digest
     # The desktop process opens SQLite as the installing user, never as administrator.
     $null = $ready.Set()
@@ -184,9 +188,13 @@ function Install-BatteryService {
     $created=$false
     $ready = [Threading.EventWaitHandle]::new($false,'ManualReset',"Local\WBM.Ready.$token",[ref]$created,$security)
     $init = [Threading.EventWaitHandle]::new($false,'ManualReset',"Local\WBM.Init.$token",[ref]$created,$security)
+    $closed = [Threading.EventWaitHandle]::new($false,'ManualReset',"Local\WBM.Closed.$token",[ref]$created,$security)
     $line = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -MachinePart -OwnerSid ' + $me.User.Value + ' -Token ' + $token + ' -Digest ' + $hash
-    $child = Start-Process -FilePath $ps -ArgumentList $line -Verb RunAs -WindowStyle Hidden -PassThru
     try {
+        # A cancelled UAC prompt leaves the existing tray and recording untouched.
+        $child = Start-Process -FilePath $ps -ArgumentList $line -Verb RunAs -WindowStyle Hidden -PassThru
+        if (Test-Path -LiteralPath $target) {Close-BatteryWindows}
+        $null = $closed.Set()
         $prepared = $false
         for($i=0;$i -lt 300;$i++) {
             if ($ready.WaitOne(250)) {$prepared=$true;break}
@@ -203,7 +211,7 @@ function Install-BatteryService {
             if (Test-Path -LiteralPath $errPath) {throw (Get-Content -LiteralPath $errPath -Raw)}
             throw 'Windows konnte den Dienst nicht einrichten. Bitte die Berechtigung und das Systemprotokoll pruefen.'
         }
-    } finally { $ready.Dispose();$init.Dispose() }
+    } finally { $ready.Dispose();$init.Dispose();$closed.Dispose() }
 }
 if ($UserOnly) {
     Close-BatteryWindows
@@ -213,7 +221,6 @@ if ($UserOnly) {
     $tray = '--session'
     $open = '--session-show'
 } else {
-    if (Test-Path -LiteralPath $target) {Close-BatteryWindows}
     Install-BatteryService
     $tray = '--tray'
     $open = '--show'

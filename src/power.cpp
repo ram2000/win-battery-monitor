@@ -165,6 +165,45 @@ Row measure(int effectiveMode){
     scheme(s);s.point();
     return s;
 }
+vector<PlanChange> planChanges(){
+    // Read only the timestamp and scheme IDs. Never collect the process name.
+    vector<PlanChange> out;
+    Evt query{EvtQuery(nullptr,L"System",
+        L"*[System[Provider[@Name='Microsoft-Windows-UserModePowerService'] and (EventID=12) and TimeCreated[timediff(@SystemTime)<=5184000000]]]",
+        EvtQueryChannelPath|EvtQueryReverseDirection)};
+    if(!query.h)return out;
+    LPCWSTR fields[]={L"Event/System/TimeCreated/@SystemTime",L"Event/EventData/Data[@Name='OldSchemeGuid']",
+                     L"Event/EventData/Data[@Name='NewSchemeGuid']"};
+    Evt context{EvtCreateRenderContext(3,fields,EvtRenderContextValues)};
+    if(!context.h)return out;
+    auto id=[](const EVT_VARIANT& value)->string{
+        GUID guid{};
+        if(value.Type==EvtVarTypeGuid && value.GuidVal)guid=*value.GuidVal;
+        else if(value.Type!=EvtVarTypeString||!value.StringVal||value.StringVal[0]!=L'{'||
+                FAILED(CLSIDFromString(value.StringVal,&guid)))return {};
+        wchar_t buf[48]{};
+        if(!StringFromGUID2(guid,buf,48))return {};
+        auto text=utf8(buf);
+        std::transform(text.begin(),text.end(),text.begin(),[](unsigned char c){return char(tolower(c));});
+        return text;
+    };
+    for(int count=0;count<2000;++count){
+        Evt evt;
+        DWORD got=0,n=0,need=0;
+        if(!EvtNext(query.h,1,&evt.h,1200,0,&got)||!got)break;
+        EvtRender(context.h,evt.h,EvtRenderEventValues,0,nullptr,&need,&n);
+        if(!need||need>65536)continue;
+        vector<BYTE> data(need);
+        if(!EvtRender(context.h,evt.h,EvtRenderEventValues,need,data.data(),&need,&n)||n<3)continue;
+        const auto* v=reinterpret_cast<PEVT_VARIANT>(data.data());
+        if(v[0].Type!=EvtVarTypeFileTime)continue;
+        i64 ts=i64(v[0].FileTimeVal/10000)-11644473600000LL;
+        auto before=id(v[1]),after=id(v[2]);
+        if(!before.empty()&&!after.empty()&&before!=after)out.push_back({ts,before,after});
+    }
+    std::reverse(out.begin(),out.end());
+    return out;
+}
 vector<Row> windowsHistory(i64 since){
     // Only the power-source transitions. Do not copy unrelated event text or machine IDs.
     vector<Row> out;

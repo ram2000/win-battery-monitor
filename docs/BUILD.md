@@ -49,6 +49,8 @@ Im Benutzermodus liegen die Dateien unter `%LocalAppData%\Programs\Win Battery M
 | `src/power.cpp` | Batterie-Treiber, Windows-Fallback, Energieplan und selektiver Import älterer Netzwechsel |
 | `src/service.cpp` | Ereignisse, adaptive Wartezeit und Steuerung über den Service Control Manager |
 | `src/collector.cpp` | Zeitprognose, Unterbrechungen, Profilwechsel, Ladeziel und Ereigniserkennung |
+| `src/forecast.cpp`, `ui/runtime.js` | Persönliche Laufzeit nach Plan, Leistungsmodus und CPU-Grenze. `--forecast` gibt die lokale Berechnungsbasis aus |
+| `src/history.cpp` | Einmaliger Import aktiver Akkuphasen über den Windows-Akkubericht und Energieplanereignisse. XmlLite mit gesperrten DTDs |
 | `src/store.cpp` | SQLite, Transaktionen, Vorschau, Verdichtung und JSONL |
 | `src/tray.cpp` | Benachrichtigungssymbol mit Explorer-Neustartunterstützung |
 | `src/window.cpp`, `src/bridge.cpp` | WebView2 mit eingebettetem Dokument, lokale Befehle und Hintergrundabfragen |

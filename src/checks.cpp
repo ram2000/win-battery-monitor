@@ -110,7 +110,9 @@ void verifyMaintenance(const fs::path& root){
     check(db.stats().rows==32,"preview does not mutate");
     expectError([&]{db.maintain(m,true,p.lastId+1);},"reject stale confirmation");
     expectError([&]{db.maintain({timestamp()+day,5,true},true,p.lastId);},"reject future cutoff");
-    expectError([&]{db.maintain({cutoff,7,false},true,p.lastId);},"reject unknown bucket");
+    check(db.maintain({cutoff,7,false},false).affected>0,"custom seven-minute bucket");
+    expectError([&]{db.maintain({cutoff,0,false},true,p.lastId);},"avoid zero-width bucket");
+    expectError([&]{db.maintain({cutoff,1441,false},true,p.lastId);},"reject oversized bucket");
     auto applied=db.maintain(m,true,p.lastId);
     check(applied.affected==p.affected&&db.stats().compacted==4,"apply matches preview");
     auto first=db.list("ORDER BY ts LIMIT 1").front();
@@ -132,6 +134,11 @@ void verifyMaintenance(const fs::path& root){
     db.maintain(remove,true,preview.lastId);db.reclaim();
     check(db.stats().oldest==start+6*minute,"keep following part");
     check(db.scalar("PRAGMA auto_vacuum")==2,"incremental reclamation enabled");
+    Maintenance custom{start+33*minute,7,false};
+    auto customPreview=db.maintain(custom,false);
+    auto customApplied=db.maintain(custom,true,customPreview.lastId);
+    check(customApplied.written>0&&customApplied.written==customPreview.written&&
+          db.scalar("SELECT COUNT(*) FROM readings WHERE resolution=7")==customApplied.written,"custom resolution applied");
     expectError([&]{db.exportPreview(start,start);},"reject empty range");
 }
 void verifyTransitions(const fs::path& root){
@@ -159,6 +166,66 @@ void verifyTransitions(const fs::path& root){
     auto next=fake(now+6*minute,78);c.record(next);
     check(db.latest()->eta_source=="rolling","new stable samples average together");
 }
+void verifyForecast(const fs::path& root){
+    Scratch d(root);Store db(d.path/L"sample.sqlite",true);
+    const i64 t=1767312000000; // 2 Jan 2026 at 00:00 UTC
+    string xml=R"(<BatteryReport xmlns="http://schemas.microsoft.com/battery/2012">
+      <RecentUsage>
+       <UsageEntry Timestamp="2026-01-02T00:00:00Z" Duration="36000000000" Ac="0" EntryType="Active" ChargeCapacity="45000" Discharge="9000" FullChargeCapacity="50000"/>
+       <UsageEntry Timestamp="2026-01-02T01:00:00Z" Duration="36000000000" Ac="1" EntryType="Active" ChargeCapacity="36000" Discharge="10000" FullChargeCapacity="50000"/>
+       <UsageEntry Timestamp="2026-01-02T02:00:00Z" Duration="36000000000" Ac="0" EntryType="ConnectedStandby" ChargeCapacity="35000" Discharge="10000" FullChargeCapacity="50000"/>
+      </RecentUsage>
+      <EnergyDrains>
+       <Drain StartTimestamp="2026-01-02T00:00:00Z" EndTimestamp="2026-01-02T00:20:00Z" StartChargeCapacity="45000" StartFullChargeCapacity="50000" EndChargeCapacity="43000" EndFullChargeCapacity="50000"/>
+       <Drain StartTimestamp="2026-01-02T00:20:00Z" EndTimestamp="2026-01-02T00:40:00Z" StartChargeCapacity="43000" StartFullChargeCapacity="50000" EndChargeCapacity="40000" EndFullChargeCapacity="50000"/>
+       <Drain StartTimestamp="2026-01-02T00:40:00Z" EndTimestamp="2026-01-02T01:00:00Z" StartChargeCapacity="40000" StartFullChargeCapacity="50000" EndChargeCapacity="36000" EndFullChargeCapacity="50000"/>
+      </EnergyDrains>
+    </BatteryReport>)";
+    vector<PlanChange> change={{t+30*minute,"saver","high"}};
+    auto win=readWindowsSessions(xml,change,t,t+3*hour);
+    check(win.size()==2,"split active DC on measured drain boundaries only");
+    check(win[0].plan_id=="saver"&&win[1].plan_id=="high"&&win[0].rate_mw==6000&&win[1].rate_mw==12000,"separate plan attribution");
+    check(win[0].until==t+20*minute&&win[1].ts==t+40*minute&&win[1].cpu_max<0,"ambiguous middle, CPU not inferred");
+    auto unknown=readWindowsSessions(xml,{},t,t+3*hour);
+    check(unknown.size()==1&&unknown[0].plan_id.empty()&&unknown[0].rate_mw==9000,"no plan evidence gives general baseline only");
+    check(readWindowsSessions(xml,change,t+minute,t+3*hour).empty(),"respect shortened history");
+    check(readWindowsSessions(xml,change,t,t+minute).empty(),"no overlap with app observations");
+    check(readWindowsSessions("<!DOCTYPE x><x/>",change,t,t+hour).empty(),"reject XML with DTD");
+    check(readWindowsSessions("not XML",change,t,t+hour).empty(),"ignore unsupported report");
+    check(readWindowsSessions(xml,{{t-1,"a","b"},{t+2*hour,"c","d"}},t,t+3*hour).empty(),"reject inconsistent plan log");
+    for(auto& row:win)db.insert(row);
+    auto now=fake(t+4*hour,65,"plugged");now.plan_id="high";db.insert(now);
+    auto forecast=db.forecasts();
+    check(forecast.find("\"mw\":6000")!=string::npos&&forecast.find("\"mw\":12000")!=string::npos,"history powers");
+    check(forecast.find("\"modes\":[]")!=string::npos,"no inferred performance mode");
+    check(db.snapshot(t,t+hour).find("\"data\":[]")!=string::npos,"inferred periods never drawn as readings");
+    check(win[1].json(true).find("\"type\":\"usage_interval\"")!=string::npos,"export history labeled");
+    Maintenance del{t+hour,0,true};
+    auto preview=db.maintain(del,false);
+    check(preview.affected==2,"history included in delete preview");
+    db.maintain(del,true,preview.lastId);
+    check(db.forecasts().find("\"mw\":6000")==string::npos,"erase invalidates cached model");
+    vector<Row> sessions;
+    for(int i=0;i<=6;++i){
+        auto r=fake(t+i*2*minute,90-i);
+        r.effective_mode=2;r.remaining_mwh=45000-i*200;
+        sessions.push_back(r);
+    }
+    for(int i=0;i<=3;++i){
+        auto r=fake(t+20*minute+i*2*minute,72-i);
+        r.effective_mode=2;r.remaining_mwh=36000-i*400;
+        if(!i)r.mark("gap");
+        sessions.push_back(r);
+    }
+    auto local=forecastJson(sessions,now);
+    check(local.find("\"mw\":8000")!=string::npos&&local.find("\"ms\":1080000")!=string::npos,"weight by measured duration, no bridging gaps");
+    check(local.find("\"effective_mode\":2,\"cpu_max\":75")!=string::npos,"current CPU and effective mode measured");
+    auto split=sessions;split[7].cpu_max=split[8].cpu_max=50;split[9].resolution=15;
+    check(forecastJson(split,now).find("\"mw\":6000")!=string::npos,"skip short, compacted and changed modes");
+    check(forecastJson(sessions,fake(t+31*day,90)).find("\"mw\":null")!=string::npos,"ignore old usage");
+    auto off=fake(t+day,75,"charging");
+    check(forecastJson({off},off).find("\"mw\":null")!=string::npos,"charging never used to estimate discharge");
+}
 void verifyEnergy(){
     const wstring csv=L"AppId,UserId,Timestamp,OnBattery,TotalEnergy\r\n"
        L"\"X:\\Folder, private\\first.exe\",U,2026-01-02T10:00:00Z,true,30\r\n"
@@ -177,7 +244,7 @@ void verifyEnergy(){
 }
 int runChecks(const fs::path& root){
     assertions=0;
-    verifyCollector(root);verifyMaintenance(root);verifyTransitions(root);verifyEnergy();
+    verifyCollector(root);verifyMaintenance(root);verifyTransitions(root);verifyEnergy();verifyForecast(root);
     console("PASS "+to_string(assertions)+" native assertions. Synthetic data only.");
     return 0;
 }

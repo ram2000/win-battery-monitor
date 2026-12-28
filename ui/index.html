@@ -29,6 +29,7 @@
    <button id="home" class="brand" aria-label="Win Battery Monitor, zur aktuellen Messung"><svg viewBox="0 0 42 30" aria-hidden="true"><path d="M2 23 14 7l7 10L32 2" fill="none" stroke="#fff9ee" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 25h23L29 10" fill="none" stroke="#ffca95" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/></svg>Win Battery Monitor</button>
    <nav aria-label="Hauptnavigation">
     <button data-tab="verlauf" aria-current="page">Verlauf</button>
+    <button data-tab="laufzeit">Laufzeit</button>
     <button data-tab="akku">Akku</button>
     <button data-tab="diagnose">Diagnose</button>
     <button data-tab="daten">Daten</button>
@@ -44,6 +45,7 @@
       <div class="status"><span id="time">–</span><i class="orb"></i><span id="state">Messwerte werden geladen</span></div>
       <h1 class="instant" id="instant">–</h1>
       <p class="caption" id="caption"></p>
+      <button class="estimate-jump" id="compare" hidden><span id="estimateLink"></span><svg class="icon"><use href="#external"/></svg></button>
       <div class="when">
        <button id="prev" aria-label="Vorheriger Tag"><svg class="icon"><use href="#left"/></svg></button>
        <label class="picker"><svg class="icon"><use href="#calendar"/></svg><span id="dateText">Heute</span>
@@ -73,6 +75,35 @@
      <div id="timeline" class="list"></div>
      <p class="note" id="timelineNote"></p>
     </div>
+   </section>
+   <section data-page="laufzeit" class="body sub runtime" hidden>
+    <p class="runtime-kicker" id="runtimePosition"></p>
+    <h1 id="runtimeHeadline">Akkulaufzeit</h1>
+    <p class="intro" id="runtimeExplain"></p>
+    <section class="chapter comparison">
+     <div class="runtime-heading">
+      <h2>Modi im Vergleich</h2>
+      <label class="basis">Ladestand<select id="runtimeCharge">
+       <option value="current">Aktuell</option>
+       <option value="target">Am Ladeziel</option>
+       <option value="full">Voll geladen</option>
+      </select></label>
+     </div>
+     <div class="mode-choice" role="group" aria-label="Art des Vergleichs">
+      <button id="comparePlans" aria-pressed="true">Energiepläne</button>
+      <button id="compareModes" aria-pressed="false">Leistungsmodus &amp; CPU</button>
+     </div>
+     <p id="runtimeBasis"></p>
+     <div id="runtimeList" aria-live="polite"></div>
+     <p class="note" id="runtimeQuality"></p>
+    </section>
+    <details class="runtime-method">
+     <summary>Wie wird die Laufzeit geschätzt?</summary>
+     <p>Der Vergleich teilt die gewählte Energie in Wh durch die mittlere Entladeleistung in W. Längere Phasen haben mehr Gewicht. Die Rechnung reicht bis zur rechnerischen Entleerung. Windows kann früher in den Ruhezustand wechseln.</p>
+     <p>Es zählen bis zu 30 Tage mit mindestens fünf Minuten zusammenhängendem Akkubetrieb je Abschnitt. Aufzeichnungspausen, Netzbetrieb, verdichtete Messwerte und Übergänge zählen nicht. Änderungen von Plan oder CPU-Grenze beginnen eine neue Phase.</p>
+     <p>Bei der Einrichtung können bis zu 14 Tage aus dem Windows-Akkubericht einfließen. Die Planwechsel stammen aus dem Windows-Systemprotokoll. Alte CPU-Limits und Leistungsmodi sind dort nicht enthalten und werden nicht nachträglich angenommen.</p>
+     <p>Ab vier Abschnitten zeigen wir eine Spanne aus beobachteten Durchschnittsleistungen. Bei größeren Stichproben bleibt an jedem Rand rund ein Fünftel außen vor. Aufgaben, Display und Funkverbindungen beeinflussen alle Werte. Ein Unterschied zwischen Plänen zeigt keine gesicherte Einsparung.</p>
+    </details>
    </section>
    <section data-page="akku" class="body sub" hidden>
     <h1>Akkugesundheit</h1>
@@ -166,7 +197,8 @@
      <div class="controls">
       <label>Bis einschließlich<input type="datetime-local" id="cutoff"></label>
       <label>Aktion<select id="operation"><option value="roll">Verdichten</option><option value="delete">Löschen</option></select></label>
-      <label id="resWrap">Auflösung<select id="resolution"><option value="5">5 Minuten</option><option value="15" selected>15 Minuten</option><option value="30">30 Minuten</option><option value="60">1 Stunde</option><option value="1440">1 Tag</option></select></label>
+      <label id="resWrap">Auflösung<select id="resolution"><option value="5">5 Minuten</option><option value="15" selected>15 Minuten</option><option value="30">30 Minuten</option><option value="60">1 Stunde</option><option value="1440">1 Tag</option><option value="custom">Eigener Wert</option></select></label>
+      <label id="resMinutesWrap" hidden>Minuten (1 bis 1.440)<input id="resMinutes" type="number" min="1" max="1440" step="1" required value="10"></label>
       <button class="action" id="preview">Vorschau</button>
      </div>
      <p class="note" id="retentionHelp"></p>
@@ -181,6 +213,7 @@
 <script>
 'use strict';
 /*ART*/
+/*RUNTIME*/
 /*APP*/
 </script>
 </body>

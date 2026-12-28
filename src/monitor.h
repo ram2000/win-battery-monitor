@@ -38,7 +38,7 @@ using std::vector;
 using i64 = std::int64_t;
 inline constexpr wchar_t serviceName[] = L"WinBatteryMonitor";
 inline constexpr wchar_t displayName[] = L"Win Battery Monitor";
-inline constexpr char version[] = "1.0.1";
+inline constexpr char version[] = "1.1.0";
 inline constexpr i64 minute=60000, hour=60*minute, day=24*hour;
 inline i64 timestamp() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -100,6 +100,11 @@ struct Row {
 };
 Row measure(int effectiveMode=-1);
 vector<Row> windowsHistory(i64 since);
+struct PlanChange {i64 ts; string oldId, newId;};
+vector<PlanChange> planChanges();
+vector<Row> readWindowsSessions(const string& raw,const vector<PlanChange>& changes,i64 since,i64 before);
+vector<Row> historicalUsage(i64 since,i64 before);
+string forecastJson(const vector<Row>& measurements,const Row& latest);
 struct Stats {
     i64 rows=0, events=0, compacted=0, oldest=-1, newest=-1, bytes=0, freeBytes=0;
     string json() const;
@@ -131,6 +136,8 @@ struct Store {
     Stats stats();
     Report maintain(Maintenance,bool apply,i64 knownId=-1);
     void importOnce(vector<Row>);
+    void importUsage();
+    string forecasts();
     void reclaim();
     string snapshot(i64 from,i64 to);
     void exportData(i64 from,i64 to,const fs::path&,const string& extra="");

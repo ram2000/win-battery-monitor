@@ -146,7 +146,7 @@ string Row::json(bool forExport)const{
     WBM_TEXT(FIELD)
 #undef FIELD
     if(forExport){
-        add("type",quote(resolution>0?"summary":events.empty()?"sample":"event"));
+        add("type",quote(origin=="windows_usage"?"usage_interval":resolution>0?"summary":events.empty()?"sample":"event"));
         add("time_utc",quote(iso(ts)));
         add("through_utc",quote(iso(until)));
         if(!plan_id.empty())add("plan",quote(genericPlan(plan_id)));

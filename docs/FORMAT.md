@@ -36,7 +36,13 @@ Fehlende Werte erscheinen als `null` oder entfallen bei optionalen Feldern. Ein 
 | `boost`, `epp`, `freq_mhz` | Boost-Modus als Windows-Index, Energiepräferenz, maximale Frequenz in MHz. Frequenz 0 bedeutet kein gesetztes Frequenzlimit |
 | `screen_s`, `sleep_s` | Zeit bis Bildschirmabschaltung bzw. Standby in Sekunden. 0 bedeutet nie |
 
-Zusammenfassungen verwenden das UTC-Raster von 5, 15, 30, 60 oder 1.440 Minuten. Ereignisse bleiben separat. Die übrigen Messfelder beschreiben den letzten Wert. Die Leistung ist kein Mittelwert des Intervalls. Die einzelnen Messzeiten innerhalb der Gruppe gehen verloren. Ein bereits verdichteter Abschnitt lässt sich nur einem passenden gröberen Raster zuordnen.
+Zusammenfassungen verwenden ein frei wählbares UTC-Raster von 1 bis 1.440 ganzen Minuten. Ereignisse bleiben separat. Die übrigen Messfelder beschreiben den letzten Wert. Die Leistung ist kein Mittelwert des Intervalls. Die einzelnen Messzeiten innerhalb der Gruppe gehen verloren. Ein bereits verdichteter Abschnitt lässt sich nur in ein gröberes Raster übernehmen, dessen Breite ein ganzzahliges Vielfaches der bisherigen ist. Die persönliche Laufzeitprognose schließt verdichtete Messungen aus.
+
+## Persönliche Prognose und importierte Entladung
+
+Zeilen mit `type=usage_interval` und `origin=windows_usage` sind abgeschlossene aktive Akkuphasen aus dem Windows-Bericht vor Beginn der Monitor-Aufzeichnung. Die Anfangs- und Endzeit stehen in `ts` und `until`. Hier ist `rate_mw` die mittlere Entladeleistung des Abschnitts. `remaining_mwh` beschreibt dessen Ende. `first_pct` und `pct` beschreiben den gerundeten Ladestand an den Grenzen. `plan` ist anhand von Windows-Energieplanwechseln abgeleitet, sofern möglich. CPU-Grenzen, effektiver Modus und Ladeziel sind unbekannt. Die Phasen zählen für die Laufzeitanalyse und erscheinen nicht als Rohmessungen im Diagramm.
+
+Für einen unabhängigen Vergleich nur zusammenhängende, mindestens fünfminütige Phasen mit gleichen Einstellungen verwenden. `usage_interval` separat über die gespeicherte mittlere Leistung und die Intervalllänge gewichten. Aktuelle Ladezeiten im Feld `eta_min` sind keine Entladeprognosen. Der Vergleich der Modi wird direkt aus den gespeicherten Werten berechnet. Löschen alter Daten berücksichtigt die importierten Intervalle ebenfalls.
 
 ## Ereignisse auswerten
 
