@@ -1,0 +1,157 @@
+#include "monitor.h"
+namespace wbm {
+namespace {
+int assertions=0;
+void check(bool yes,const string& name){
+    if(!yes)throw std::runtime_error("FAIL "+name);
+    ++assertions;
+}
+template<typename F>void expectError(F fn,const string& name){
+    try{fn();}catch(const std::exception&){check(true,name);return;}
+    check(false,name);
+}
+struct Scratch {
+    fs::path path;
+    explicit Scratch(const fs::path& root):path(root/(L"WinBatteryMonitor-test-"+std::to_wstring(GetCurrentProcessId())+
+                    L"-"+std::to_wstring(GetTickCount64()))){
+        if(!fs::create_directory(path))throw std::runtime_error("Kein Testverzeichnis.");
+    }
+    ~Scratch(){
+        std::error_code e;
+        for(auto file:{L"sample.sqlite",L"sample.sqlite-wal",L"sample.sqlite-shm",L"sample.sqlite-journal",L"check.jsonl"})
+            fs::remove(path/file,e);
+        fs::remove(path,e);
+    }
+};
+auto fake(i64 t,int pct,const string& state="discharging"){
+    Row r(t);
+    r.pct=pct;r.full_mwh=50000;r.design_mwh=62500;r.rate_mw=10000;r.remaining_mwh=pct*500;
+    r.state=state;r.ac=state=="discharging"?0:1;r.charging=state=="charging";r.discharging=state=="discharging";
+    if(state=="plugged")r.rate_mw=0;
+    r.cpu_max=75;r.cpu_max_ac=75;r.cpu_max_dc=75;r.cpu_min=5;
+    r.plan="Private test name";r.plan_id="{private-plan-id}";
+    r.point();return r;
+}
+void verifyCollector(const fs::path& root){
+    Scratch d(root);Store db(d.path/L"sample.sqlite",true);
+    i64 now=timestamp()-hour;
+    vector<Row> history;
+    for(int i=4;i>=1;i--){
+        auto r=fake(now-i*day,i==4?94:80);r.origin="windows_105";r.events="ac_off";r.state="transition";
+        history.push_back(r);
+    }
+    db.importOnce(history);db.importOnce(history);
+    check(db.stats().rows==4,"one-time historical import");
+    Collector automatic(db,true);
+    auto test=fake(now,60,"charging");automatic.target(test,std::nullopt);
+    check(test.target==80&&test.target_source=="inferred","recurring independent near-80 departures");
+    Collector other(db,false);auto b=fake(now,60,"charging");other.target(b,std::nullopt);
+    check(b.target==-1,"no brand assumption on other systems");
+    auto above=fake(now,85);automatic.target(above,std::nullopt);
+    check(above.target<0&&above.has("cap_reset"),"contradictory charge invalidates inference");
+    db.set("cap",80);
+    Collector c(db,true);
+    c.record(fake(now,60,"charging"),"start",true);
+    check(db.latest()->eta_min==60&&db.latest()->target_source=="user","charging ETA uses configured target");
+    check(!c.record(fake(now+5000,60,"charging")),"duplicate notification");
+    c.record(fake(now+minute,80,"plugged"));
+    auto atLimit=*db.latest();
+    check(atLimit.has("target_reached")&&atLimit.has("charge_stop")&&atLimit.ac==1,"charge stop, still online");
+    check(atLimit.eta_min==-1,"no ETA at rest");
+    c.record(fake(now+10*minute,80,"plugged"));
+    check(db.latest()->has("plateau"),"prolonged stationary charge");
+    c.record(fake(now+12*minute,80));
+    check(db.latest()->has("ac_off")&&db.latest()->eta_min==240,"discharge uses available capacity");
+    auto cpu=fake(now+14*minute,78);cpu.cpu_max=35;
+    c.record(cpu);
+    check(db.latest()->has("cpu_limit")&&db.latest()->has("profile"),"CPU transition");
+    c.record(fake(now+16*minute,76),"suspend",true);
+    c.record(fake(now+45*minute,86,"charging"),"resume",true);
+    check(db.latest()->has("gap")&&!db.latest()->has("charge_start"),"no invented charging on resume");
+    check(db.latest()->target_source=="conflict"&&db.latest()->eta_min==-1,"user cap conflict");
+    c.record(fake(now+46*minute,80,"plugged"),"resume",true);
+    check(db.latest()->has("target_observed")&&!db.latest()->has("target_reached"),"target seen after gap is not time of charge stop");
+    auto unknown=fake(now,50);unknown.rate_mw=-1;c.estimate(unknown);
+    check(unknown.eta_min==-1,"missing power is unknown");
+    auto file=d.path/L"check.jsonl";
+    db.exportData(now,now+hour,file);
+    std::ifstream in(file,std::ios::binary);
+    string data((std::istreambuf_iterator<char>(in)),{});
+    check(data.find("Private test name")==string::npos&&data.find("private-plan-id")==string::npos,"redact custom profile");
+    check(data.find("windows_105\",\"")==string::npos,"respect selected range");
+    check(data.find("target_reached")!=string::npos&&data.find("\"ac\":1")!=string::npos,"export charge target");
+    check(data.find("\"health_pct\":80.0")!=string::npos&&data.find("\"target\":80")!=string::npos,"health independent of cap");
+    check(data.find("\"timezone\":\"UTC\"")!=string::npos&&data.find("\"apps_included\":false")!=string::npos,"export schema");
+    check(std::count(data.begin(),data.end(),'\n')==9,"one JSON line per reading and header");
+    check(db.snapshot(now,now+day).find("\"data\":[{")!=string::npos,"daily snapshot");
+    auto deletion=db.maintain({now-1,0,true},true,4);
+    check(deletion.affected==4,"remove imported events");
+    db.importOnce(history);check(db.stats().rows==8,"no reimport after deletion");
+}
+void verifyMaintenance(const fs::path& root){
+    Scratch d(root);Store db(d.path/L"sample.sqlite",true);
+    i64 start=(timestamp()/day-2)*day;
+    for(int i=0;i<32;++i){
+        auto r=fake(start+i*minute,80-i);
+        if(i==5)r.mark("charge_stop");
+        if(i==10){r.mark("profile");r.mark("cpu_limit");}
+        if(i>=10)r.cpu_max=60;
+        if(i>=16)r.full_mwh=49000;
+        if(i==16)r.mark("capacity");
+        db.insert(r);
+    }
+    const auto cutoff=start+19*minute+59999;
+    auto untouched=db.list("WHERE ts>"+to_string(cutoff)+" ORDER BY ts");
+    Maintenance m{cutoff,5,false};
+    auto p=db.maintain(m,false);
+    check(p.affected==16&&p.written==4&&p.events==3,"preview blocks and event guards");
+    check(db.stats().rows==32,"preview does not mutate");
+    expectError([&]{db.maintain(m,true,p.lastId+1);},"reject stale confirmation");
+    expectError([&]{db.maintain({timestamp()+day,5,true},true,p.lastId);},"reject future cutoff");
+    expectError([&]{db.maintain({cutoff,7,false},true,p.lastId);},"reject unknown bucket");
+    auto applied=db.maintain(m,true,p.lastId);
+    check(applied.affected==p.affected&&db.stats().compacted==4,"apply matches preview");
+    auto first=db.list("ORDER BY ts LIMIT 1").front();
+    check(first.first_pct==80&&first.pct==76&&first.low_pct==76&&first.high_pct==80&&first.samples==5,"summary extrema");
+    check(db.scalar("SELECT SUM(samples) FROM readings")==32,"summary preserves sample count");
+    check(db.stats().events==3,"events survive");
+    check(db.maintain(m,false).affected==0,"idempotence");
+    auto remaining=db.list("WHERE ts>"+to_string(cutoff)+" ORDER BY ts");
+    check(remaining.size()==untouched.size(),"newer history length");
+    for(size_t i=0;i<remaining.size();i++)check(remaining[i].json()==untouched[i].json(),"newer readings untouched");
+    check(db.maintain({start+2*minute,0,true},false).overlaps==1,"overlap protected");
+    check(db.maintain({start+2*minute,0,true},false).affected==0,"no splitting summary");
+    check(db.exportPreview(start+minute,start+3*minute).find("\"crossing\":1")!=string::npos,"export partial summary marked");
+    auto count=db.stats().rows;
+    expectError([&]{db.transaction([&]{db.exec("DELETE FROM readings");throw std::runtime_error("abort");});},"rollback triggered");
+    check(db.stats().rows==count,"rollback complete");
+    auto remove=Maintenance{start+5*minute,0,true};auto preview=db.maintain(remove,false);
+    check(preview.affected==2&&preview.events==1,"delete inclusive");
+    db.maintain(remove,true,preview.lastId);db.reclaim();
+    check(db.stats().oldest==start+6*minute,"keep following part");
+    check(db.scalar("PRAGMA auto_vacuum")==2,"incremental reclamation enabled");
+    expectError([&]{db.exportPreview(start,start);},"reject empty range");
+}
+void verifyEnergy(){
+    const wstring csv=L"AppId,UserId,Timestamp,OnBattery,TotalEnergy\r\n"
+       L"\"X:\\Folder, private\\first.exe\",U,2026-01-02T10:00:00Z,true,30\r\n"
+       L"second.exe,U,2026-01-02T10:15:00Z,1,10\r\n"
+       L"ignored.exe,other,2026-01-02T10:00:00Z,1,60\r\n"
+       L"mains.exe,U,2026-01-02T10:00:00Z,0,50\r\n"
+       L"old.exe,U,2025-01-02T10:00:00Z,1,50\r\n";
+    auto usage=parseEnergy(csv,L"U",1767312000000,1767398400000);
+    check(usage.find("first.exe")!=string::npos&&usage.find("\"pct\":75.00")!=string::npos,"energy share");
+    check(usage.find("Folder")==string::npos&&usage.find("ignored")==string::npos&&usage.find("mains")==string::npos&&
+          usage.find("old.exe")==string::npos,"path, account, battery, time filtering");
+    expectError([]{parseEnergy(L"Unknown,Data",L"U",1,1000);},"unsupported energy report");
+    check(quote("\"x<\\\n")=="\"\\\"x\\u003c\\\\\\u000a\"","JSON escaping");
+    expectError([]{asInt("4 OR 1");},"strict integer parser");
+}
+}
+int runChecks(const fs::path& root){
+    assertions=0;
+    verifyCollector(root);verifyMaintenance(root);verifyEnergy();
+    console("PASS "+to_string(assertions)+" native assertions. Synthetic data only.");
+    return 0;
+}
+}

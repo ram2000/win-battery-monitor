@@ -1,0 +1,123 @@
+/* Optional integration tests. No fixture or browser dependency is shipped in the EXE. */
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const {pathToFileURL}=require('node:url');
+const local=pathToFileURL(path.resolve('build/ui.html')).href;
+const fixture=()=>{
+ const hr=3600000,min=60000,base=+new Date(new Date().setHours(8,0,0,0));
+ const at=m=>base+m*min;
+ const line=[[0,51],[30,42],[90,80],[180,80],[300,54],[360,51],[420,41],[510,24],[610,80],[660,80],[720,68]];
+ const rows=[];
+ for(let m=0;m<=720;m+=2){
+  if(m>300&&m<360)continue;
+  const i=Math.max(1,line.findIndex(p=>p[0]>=m)),[x,y]=line[i-1],[u,v]=line[i];
+  const pct=Math.round(y+(v-y)*(m-x)/(u-x));
+  const charging=m>=30&&m<90||m>=510&&m<610;
+  const plugged=m>=90&&m<180||m>=610&&m<660;
+  const ac=charging||plugged;
+  const events=({0:'start',30:'ac_on|charge_start',90:'charge_stop|target_reached',180:'ac_off|profile|cpu_limit',
+   300:'suspend',360:'resume|gap',510:'ac_on|charge_start|cpu_limit',610:'charge_stop|target_reached',660:'ac_off|discharge_start|cpu_limit'})[m]||null;
+  rows.push({ts:at(m),until:at(m),resolution:0,samples:1,origin:'monitor',pct,first_pct:pct,low_pct:pct,high_pct:pct,
+   full_mwh:48000,design_mwh:55000,health_pct:87.3,cycles:182,remaining_mwh:pct*480,voltage_mv:11620,rate_mw:charging?15600:plugged?0:8822,
+   ac:Number(ac),charging:Number(charging),discharging:Number(!ac),saver:0,effective_mode:2,cpu_min:5,cpu_max:ac?90:65,cpu_max_ac:90,cpu_max_dc:65,
+   cpu_max_1:null,freq_mhz:0,epp:40,boost:1,screen_s:300,sleep_s:1800,plan:'Ausbalanciert',target:80,target_source:'user',
+   state:charging?'charging':plugged?'plugged':'discharging',eta_min:plugged?null:charging?Math.max(1,Math.round((80-pct)*1.5)):Math.round(pct*222/68),
+   eta_source:plugged?null:'rolling',events});
+ }
+ const history={...rows[0],origin:'windows_105',state:'transition',target:null,events:'ac_off',ts:at(-1440),until:at(-1440),eta_min:null};
+ const trend=[45,21,16,6,2].map((n,i)=>({...rows[0],ts:at(-n*1440),until:at(-n*1440),full_mwh:49500-i*300}));
+ let receive;
+ const logs=[];
+ window.testMessages=logs;
+ const postMessage=msg=>{
+  const [id,cmd,...numbers]=msg.split('|'),args=numbers.map(Number);
+  logs.push(msg);if(id==='ready')return;
+  let data=true;
+  if(cmd==='snapshot'){
+   const [from,to]=args;
+   const source=[history,...rows].filter(r=>r.until>=from&&r.ts<to);
+   data={now:at(720),data:source,latest:rows.at(-1),recent:rows.filter(r=>r.events).reverse(),trend,acer:true,service:true,cap:80,
+    version:'test',stats:{oldest:at(-1440*50),newest:at(720),events:10,rows:1901,compacted:14,bytes:1094848,freeBytes:10240}};
+  }else if(cmd==='exportPreview')data={rows:55,events:5,summaries:2,crossing:0};
+  else if(cmd==='preview')data={affected:22,written:5,events:1,overlaps:1,earliest:at(-2000),latest:at(-1200),lastId:12};
+  else if(cmd==='apply')data={affected:22};
+  else if(cmd==='export')data={saved:true,bytes:5500};
+  else if(cmd==='cpu')data={kind:'cpu',from:Date.now()-1e4,to:Date.now(),items:[{app:'synthetic.exe',pct:1.04}]};
+  else if(cmd==='energy')data={kind:'windows',count:2,first:at(0),last:at(660),from:args[0],to:args[1],items:[{app:'reader.exe',pct:52}]};
+  setTimeout(()=>receive({data:{id:Number(id),data}}),3);
+ };
+ window.chrome=window.chrome||{};
+ window.chrome.webview={addEventListener:(_name,fn)=>receive=fn,postMessage};
+};
+(async()=>{
+ const options={headless:true,args:['--disable-background-networking','--disable-extensions','--no-default-browser-check','--no-first-run']};
+ if(process.env.WBM_EDGE)options.executablePath=process.env.WBM_EDGE;
+ const browser=await chromium.launch(options);
+ try{
+  const errors=[];
+  const p=await browser.newPage({viewport:{width:1024,height:770},locale:'de-DE'});
+  p.on('pageerror',err=>errors.push(err.message));
+  p.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text())});
+  p.setDefaultTimeout(5000);
+  await p.route(/^https?:/,request=>{errors.push('network');return request.abort()});
+  await p.addInitScript(fixture);
+  await p.goto(local);
+  const el=id=>p.locator('#'+id),val=id=>el(id).innerText(),click=id=>el(id).click();
+  const tab=name=>p.locator('[data-tab='+name+']').click();
+  const shot=async(name,fullPage=false)=>{
+   await p.waitForTimeout(170);await p.screenshot({path:'build/ui-'+name+'.png',fullPage});
+  };
+  await p.locator('.spot').waitFor();
+  assert.equal(await val('time'),'20:00');
+  assert.match(await val('caption'),/68 %/);
+  assert.match(await val('instant'),/3.*42/);
+  assert.equal(await p.evaluate(()=>document.querySelectorAll('[id]').length===new Set([...document.querySelectorAll('[id]')].map(e=>e.id)).size),true);
+  await shot('main');
+  await click('quick');
+  await p.waitForFunction(()=>document.querySelector('#time').innerText==='18:10');
+  assert.match(await val('caption'),/Ladeziel/);
+  assert.match(await val('detailGrid'),/90 %/);
+  await shot('point');
+  await click('home');await click('values');
+  const box=await p.locator('.scrub').boundingBox();
+  await p.mouse.click(box.x+10+(box.width-20)*330/720,box.y+box.height*.45);
+  assert.equal(await val('state'),'Messpause');
+  await p.keyboard.press('ArrowRight');assert.equal(await val('time'),'14:00');
+  await click('prev');
+  await p.waitForFunction(()=>document.querySelector('#caption').textContent.includes('Windows-Protokoll'));
+  await click('prev');await el('emptyChart').waitFor({state:'visible'});
+  await click('now');await p.locator('.spot').waitFor();
+  for(const [w,h] of [[1024,770],[980,540],[700,730],[396,780]]){
+   await p.setViewportSize({width:w,height:h});
+   for(const name of ['verlauf','akku','diagnose','daten']){
+    await tab(name);await p.waitForTimeout(150);
+    const overflow=await p.evaluate(()=>[...document.querySelectorAll('button,h1,h2,.caption,input,select,.entry,.grid dd,.grid dt')].filter(n=>{
+      const r=n.getBoundingClientRect();return r.width>0&&(r.right>innerWidth+2||r.left< -2||n.scrollWidth>n.clientWidth+3);
+    }).map(n=>n.id||n.className||n.tagName));
+    if(overflow.length)errors.push([w,name,overflow]);
+    if([1024,396].includes(w)||name==='verlauf')await shot(name+w,name!=='verlauf');
+   }
+  }
+  await p.setViewportSize({width:1024,height:760});
+  await tab('diagnose');
+  assert.match(await val('chargeSessions'),/Ziel erreicht/);
+  assert.match(await val('powerGroups'),/CPU 65 %/);
+  await click('cpu');
+  await p.getByText('synthetic.exe').waitFor();
+  await click('forget');await el('usageBox').waitFor({state:'hidden'});
+  assert.equal(await el('withUsageWrap').isVisible(),false);
+  await click('energy');await p.getByText('reader.exe').waitFor();
+  await tab('daten');await click('all');
+  await p.waitForFunction(()=>!document.querySelector('#export').disabled);
+  await click('export');
+  await p.waitForFunction(()=>document.querySelector('#notice').textContent.includes('gespeichert'));
+  await click('preview');await el('apply').waitFor({state:'visible'});
+  assert.match(await val('previewText'),/22 Einträge/);
+  await el('operation').selectOption('delete');assert.equal(await el('confirmation').isVisible(),false);
+  await click('preview');await el('apply').waitFor({state:'visible'});await click('apply');
+  await p.waitForFunction(()=>window.testMessages.some(x=>x.includes('|apply|')));
+  assert.deepEqual(errors,[]);
+  console.log('PASS UI navigation, chart interaction, estimates, time gaps, sparse data, export and retention across four sizes');
+ }finally{await browser.close()}
+})().catch(err=>{console.error(err);process.exitCode=1});

@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Win Battery Monitor</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" class="icons">
+ <symbol id="left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+ <symbol id="right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+ <symbol id="down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+ <symbol id="external" viewBox="0 0 24 24"><path d="M6 17 18 5M7 5h11v11"/></symbol>
+ <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 5v6h-6m6-1a8.3 8.3 0 1 0-1.6 7.5"/></symbol>
+ <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2c3 2 6 3 8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5c2 0 5-1 8-3z M8.7 11.6l2.2 2.2 4.7-5"/></symbol>
+ <symbol id="bolt" viewBox="0 0 24 24"><path d="M13.5 2 5 14h6l-.6 8L19 10h-6z"/></symbol>
+ <symbol id="battery" viewBox="0 0 24 24"><rect x="2" y="6" width="17" height="12" rx="2"/><path d="M22 10v4M5 9v6M8 9v6M11 9v6"/></symbol>
+ <symbol id="plug" viewBox="0 0 24 24"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4"/></symbol>
+ <symbol id="moon" viewBox="0 0 24 24"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></symbol>
+ <symbol id="processor" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3m6-3v3M2 9h3m-3 6h3M9 19v3m6-3v3m4-13h3m-3 6h3"/></symbol>
+ <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+ <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4m8-4v4M3 10h18"/></symbol>
+</svg>
+<div id="wbm-panorama">
+ <div class="horizon" data-view="verlauf">
+  <header class="toprow">
+   <button id="home" class="brand" aria-label="Win Battery Monitor, zur aktuellen Messung"><svg viewBox="0 0 42 30" aria-hidden="true"><path d="M2 23 14 7l7 10L32 2" fill="none" stroke="#fff9ee" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 25h23L29 10" fill="none" stroke="#ffca95" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/></svg>Win Battery Monitor</button>
+   <nav aria-label="Hauptnavigation">
+    <button data-tab="verlauf" aria-current="page">Verlauf</button>
+    <button data-tab="akku">Akku</button>
+    <button data-tab="diagnose">Diagnose</button>
+    <button data-tab="daten">Daten</button>
+   </nav>
+   <button id="reload" title="Aktuellen Wert erfassen" aria-label="Aktuellen Wert erfassen"><svg class="icon"><use href="#refresh"/></svg></button>
+  </header>
+  <button id="warning" title="Hinweis schließen" hidden></button>
+  <main>
+   <section data-page="verlauf">
+    <div class="stage">
+     <canvas class="world" aria-hidden="true"></canvas>
+     <div class="stage-text">
+      <div class="status"><span id="time">–</span><i class="orb"></i><span id="state">Messwerte werden geladen</span></div>
+      <h1 class="instant" id="instant">–</h1>
+      <p class="caption" id="caption"></p>
+      <div class="when">
+       <button id="prev" aria-label="Vorheriger Tag"><svg class="icon"><use href="#left"/></svg></button>
+       <label class="picker"><svg class="icon"><use href="#calendar"/></svg><span id="dateText">Heute</span>
+        <input id="date" type="date" aria-label="Tag wählen"></label>
+       <button id="next" aria-label="Nächster Tag"><svg class="icon"><use href="#right"/></svg></button>
+      </div>
+     </div>
+     <div class="chart-wrap">
+      <div class="skyline">
+       <svg class="pathway" role="img" aria-label="Ladestand im Zeitverlauf"></svg>
+       <div class="glide"><input class="scrub" type="range" min="0" max="1" step="1" value="0" aria-label="Messzeitpunkt wählen"></div>
+       <p id="emptyChart" hidden>Keine Messwerte für diesen Tag</p>
+      </div>
+     </div>
+    </div>
+    <div class="eventline">
+     <button class="quick" id="quick"><svg class="icon"><use href="#shield"/></svg><span></span><svg class="icon last"><use href="#external"/></svg></button>
+     <button id="now" hidden>Zu jetzt</button>
+     <button class="reveal" id="values" aria-expanded="false" aria-controls="panorama-data">Messwerte<svg class="icon"><use href="#down"/></svg></button>
+    </div>
+    <section class="details" id="panorama-data" hidden>
+     <h2 id="detailHeading"></h2><p class="description" id="detailCaption"></p><dl class="grid" id="detailGrid"></dl>
+    </section>
+    <div class="body">
+     <div class="section-title"><h2>Ereignisse</h2><button id="span" class="link" hidden>Ganzen Tag zeigen</button><select id="scope" aria-label="Ereignisse anzeigen"><option value="day">Gewählter Tag</option><option value="recent">Zuletzt erfasst</option></select></div>
+     <div id="timeline" class="list"></div>
+     <p class="note" id="timelineNote"></p>
+    </div>
+   </section>
+   <section data-page="akku" class="body sub" hidden>
+    <h1>Akkugesundheit</h1>
+    <div id="healthIntro" class="intro"></div>
+    <div class="healthFigure">
+     <div><strong id="healthPct">–</strong><span>der ursprünglichen Kapazität</span></div>
+     <div class="capacity">
+      <div id="energyBar" class="meter" role="img" aria-label="Kapazitäten"></div>
+      <div class="legend"><span>Gespeichert</span><span>Noch aufladbar</span><span>Verlust</span></div>
+     </div>
+    </div>
+    <dl id="capacityValues" class="grid"></dl>
+    <section class="chapter">
+     <h2>Kapazität im Verlauf</h2>
+     <svg id="trend" class="trend" role="img" aria-label="Entwicklung der gemeldeten vollen Kapazität" hidden></svg>
+     <p id="trendNote"></p>
+    </section>
+    <section class="chapter" id="limitSection">
+     <h2 id="limitTitle">Ladeziel</h2>
+     <p id="limitHelp"></p>
+     <div class="controls">
+      <label>Ziel für die Auswertung<select id="capMode"><option value="0">Automatisch erkennen</option><option value="80">80 % bestätigt</option><option value="100">100 % bestätigt</option><option value="custom">Anderes Ziel</option></select></label>
+      <label id="customWrap" hidden>Prozent<input id="capCustom" type="number" min="50" max="100" step="1" value="80"></label>
+      <button class="action" id="saveCap">Übernehmen</button>
+     </div>
+     <p class="note">Gilt für zukünftige Messungen. Die Einstellungen von Acer und Windows bleiben unverändert.</p>
+    </section>
+   </section>
+   <section data-page="diagnose" class="body sub" hidden>
+    <h1>Verbrauch</h1>
+    <p id="diagIntro" class="intro"></p>
+    <dl class="grid" id="diagGrid"></dl>
+    <section class="chapter" id="chargeDetail" hidden>
+     <h2>Ladephasen</h2>
+     <div id="chargeSessions"></div>
+     <p class="note">Die Zeiten beziehen sich auf beobachtete Messpunkte. Bei einer Messpause oder einem Tageswechsel kann eine Phase unvollständig sein.</p>
+    </section>
+    <section class="chapter" id="groupDetail" hidden>
+     <h2>Entladung nach Energieprofil</h2>
+     <div id="powerGroups"></div>
+     <p class="note">Mittelwerte aus mindestens fünf Minuten unverdichteter Messungen mit konstanten Einstellungen. Helligkeit und Arbeitslast können den Unterschied mitverursachen.</p>
+    </section>
+    <section class="chapter">
+     <h2>Programme im Akkubetrieb</h2>
+     <p>Windows schätzt den Verbrauch einzelner Programme. Der Bericht erfordert eine Windows-Freigabe. Angezeigt werden nur zuordenbare Einträge deines Kontos.</p>
+     <div class="controls">
+      <label>Zeitraum<select id="usageDays"><option value="1">Letzte 24 Stunden</option><option value="7">Letzte 7 Tage</option><option value="30">Letzte 30 Tage</option></select></label>
+      <button class="action" id="energy">Schätzung abrufen</button>
+      <button class="link" id="windows">Windows-Akkunutzung<svg class="icon"><use href="#external"/></svg></button>
+     </div>
+    </section>
+    <section class="chapter">
+     <h2>CPU-Zeit messen</h2>
+     <p>Eine kurze Messung zeigt, welche Programme gerade Rechenzeit beanspruchen. Der Anteil an der CPU-Zeit ist kein Messwert in Watt.</p>
+     <div class="controls">
+      <label>Messdauer<select id="seconds"><option value="15">15 Sekunden</option><option value="30" selected>30 Sekunden</option><option value="60">60 Sekunden</option></select></label>
+      <button class="action" id="cpu">Messung starten</button><button class="link" id="cancel" hidden>Abbrechen</button>
+     </div>
+    </section>
+    <section id="usageBox" class="chapter" aria-live="polite" hidden>
+     <div class="section-title"><h2 id="usageTitle">Ergebnis</h2><button class="link" id="forget">Verwerfen</button></div>
+     <div id="usageList"></div><p class="note" id="usageNote"></p>
+    </section>
+    <p class="note">Der Monitor speichert keine Programmliste in SQLite. Die aktuelle Auswertung bleibt bis zum Verwerfen oder Schließen im Arbeitsspeicher.</p>
+   </section>
+   <section data-page="daten" class="body sub" hidden>
+    <h1>Daten &amp; Export</h1>
+    <p class="intro" id="storage"></p>
+    <div class="section-title compact"><p id="spaceStats"></p><button id="reclaim" class="link">Speicher freigeben</button></div>
+    <section class="chapter">
+     <h2>Protokoll für die KI-Auswertung</h2>
+     <p>JSONL mit Zeitstempeln in UTC, Einheiten, Messwerten, Ereignissen und Energieeinstellungen. Der Export enthält keine Gerätekennungen, Konten, Pfade oder persönlichen Profilnamen.</p>
+     <div class="controls">
+      <label>Von<input type="datetime-local" id="exportStart"></label>
+      <label>Bis einschließlich<input type="datetime-local" id="exportEnd"></label>
+      <button id="all" class="link">Gesamter Verlauf</button>
+     </div>
+     <label class="check" id="withUsageWrap" hidden><input type="checkbox" id="withUsage">Aktuelle Programmanalyse mit Namen einschließen</label>
+     <p id="exportInfo" class="feedback" aria-live="polite"></p>
+     <button class="action" id="export"><svg class="icon"><use href="#save"/></svg>JSONL speichern</button>
+     <p class="note">Die Datei bleibt lokal. Prüfe Zeitangaben und Nutzungsmuster, bevor du sie weitergibst.</p>
+    </section>
+    <section class="chapter">
+     <h2>Ältere Messungen verwalten</h2>
+     <p>Wähle die letzte Minute, die du ändern möchtest. Die Aufzeichnung läuft unverändert weiter.</p>
+     <div class="controls">
+      <label>Bis einschließlich<input type="datetime-local" id="cutoff"></label>
+      <label>Aktion<select id="operation"><option value="roll">Verdichten</option><option value="delete">Löschen</option></select></label>
+      <label id="resWrap">Auflösung<select id="resolution"><option value="5">5 Minuten</option><option value="15" selected>15 Minuten</option><option value="30">30 Minuten</option><option value="60">1 Stunde</option><option value="1440">1 Tag</option></select></label>
+      <button class="action" id="preview">Vorschau</button>
+     </div>
+     <p class="note" id="retentionHelp"></p>
+     <div id="confirmation" hidden><p id="previewText" aria-live="polite"></p><button id="apply" class="action danger">Bestätigen</button></div>
+    </section>
+    <p id="version" class="note"></p>
+   </section>
+  </main>
+  <div id="notice" role="status" hidden></div>
+ </div>
+</div>
+<script>
+'use strict';
+/*ART*/
+/*APP*/
+</script>
+</body>
+</html>
